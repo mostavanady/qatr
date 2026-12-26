@@ -99,8 +99,8 @@ def test_pipeline(tmp: Path) -> None:
     names = [n for n, _ in tg.documents]
     for ext in ("txt", "srt", "docx", "pdf"):
         check(f"{ext} delivered", any(n.endswith("." + ext) for n in names), str(names))
-    check("progress was reported", len(tg.edits) >= 2, f"{len(tg.edits)} edits")
-    check("final message is a completion", any("خلصت" in m for m in tg.edits))
+    check("progress was reported", len(tg.messages) >= 2, f"{len(tg.messages)} messages")
+    check("final message is a completion", any("خلصت" in m for m in tg.messages))
 
     stored = store.get(job_id)
     check("status in the database", stored["status"] == "done", stored["status"])
@@ -167,8 +167,8 @@ def test_too_big(tmp: Path) -> None:
     tg = FakeTelegram(tmp / "lecture.mp3")
     status = process_job(cfg, store, job, tg=tg, engine=FakeEngine())
     check("oversized file refused", status == "failed", status)
-    check("user told how to fix it", any("Voice Note" in m or "لينك" in m for m in tg.edits),
-          str(tg.edits[-1:]))
+    check("user told how to fix it", any("Voice Note" in m or "لينك" in m for m in tg.messages),
+          str(tg.messages[-1:]))
     check("nothing was sent as a document", not tg.documents)
 
 
