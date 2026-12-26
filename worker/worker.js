@@ -202,8 +202,8 @@ async function gate(env, chatId) {
   return null;
 }
 
-// How many recordings are already ahead of this one, and a plain estimate from
-// the measured run time of a lecture (about 11 minutes each).
+// A plain wait estimate: the recordings already ahead of this one, at the
+// measured run time of a lecture (about 11 minutes), plus this one's own turn.
 async function queueAhead(env, job) {
   const keys = [...await listKeys(env, "job:pending:"), ...await listKeys(env, "job:running:")];
   let ahead = 0;
@@ -219,10 +219,10 @@ function arabicDigits(value) {
   return String(value).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
 }
 
-function queueLine(ahead) {
-  if (ahead <= 0) return "هبدأ فيه حالًا.";
-  const minutes = Math.max(5, Math.round((ahead * 11) / 5) * 5);
-  return `انت رقم ${arabicDigits(ahead + 1)} في الطابور، هياخد حوالي ${arabicDigits(minutes)} دقيقة تقريبًا.`;
+function waitLine(ahead) {
+  if (ahead <= 0) return "هبدأ حالًا وهياخد حوالي ٥ دقايق.";
+  const minutes = Math.max(10, Math.round((ahead * 11 + 10) / 5) * 5);
+  return `هياخد حوالي ${arabicDigits(minutes)} دقيقة تقريبًا.`;
 }
 
 async function keyFor(env, prefix, jobId) {
@@ -262,9 +262,7 @@ async function handleCallback(env, query) {
   await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تمام ✅" });
   if (messageId) await call(env, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId });
   const ahead = await queueAhead(env, job);
-  job.queue_ahead = ahead;
-  await env.QATR_KV.put(`job:pending:${job.created_at}:${job.id}`, JSON.stringify(job));
-  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${queueLine(ahead)}`);
+  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${waitLine(ahead)}`);
 
   if (!(await dispatch(env, job))) {
     const pendingKey = await keyFor(env, "job:pending:", jobId);
