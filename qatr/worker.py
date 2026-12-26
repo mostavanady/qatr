@@ -194,6 +194,17 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             say(MESSAGES["failed"].format(error="مفيش كلام اتفهم في التسجيل"))
             return "failed"
 
+        export_key = os.environ.get("QATR_EXPORT_KEY", "").strip()
+        if export_key:
+            try:                       # hand the raw transcript back for review
+                from .kvstore import KVStore
+
+                KVStore(cfg.cf_account_id, cfg.kv_namespace_id, cfg.cf_api_token)._put(
+                    export_key, {"text": text, "seconds": duration})
+                log.info("exported transcript to %s", export_key)
+            except Exception:          # noqa: BLE001 - an export must never fail the job
+                log.exception("export failed")
+
         title = Path(job.get("file_name") or "محاضرة").stem or "محاضرة"
         meta = DocMeta.now(title, duration, mode="verbatim", model=getattr(engine, "name", cfg.engine))
         meta.terms = tuple(vocab.detect_english(text))
