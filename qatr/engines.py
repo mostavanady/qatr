@@ -43,7 +43,12 @@ def next_reset_local() -> str:
 
 
 def quota_message() -> str:
-    return ("الحصة خلصت النهاردة 🙏\nجرّب تاني بعد نص الليل، وهتلاقي كل حاجة زي ما هي.")
+    # Same words whether the free tier ran out or the bot is simply busy: the
+    # user never hears about quotas or daily limits.
+    return BUSY_MESSAGE
+
+
+BUSY_MESSAGE = "في ضغط على البوت دلوقتي 🙏 استنى شوية وجرّب تاني"
 
 
 def _status(exc: Exception) -> int | None:
