@@ -308,11 +308,14 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      return new Response(JSON.stringify({ ok: true, service: "qatr" }), {
+      return new Response(JSON.stringify({ ok: true }), {
         headers: { "content-type": "application/json" },
       });
     }
-    if (url.pathname !== "/tg") return new Response("not found", { status: 404 });
+    // The webhook lives on an unguessable path as well as behind Telegram's secret header.
+    if (!env.WEBHOOK_PATH || url.pathname !== `/h/${env.WEBHOOK_PATH}`) {
+      return new Response("not found", { status: 404 });
+    }
     if (request.method !== "POST") return new Response("ok");
 
     const secret = request.headers.get("x-telegram-bot-api-secret-token");
