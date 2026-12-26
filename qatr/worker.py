@@ -278,6 +278,23 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                 left = transcribe_piece(begin, half, f"{tag}a", depth + 1)
                 right = transcribe_piece(begin + half, end - begin - half, f"{tag}b", depth + 1)
                 return f"{left} {right}"
+            if wpm < 60:
+                # still nothing from this slice: a second engine gets one try
+                from . import engines as _engines
+
+                spare = work / f"chunk_{tag}_cf.mp3"
+                extract_chunk(source, begin, end - begin, spare)
+                try:
+                    alt = _engines.transcribe_with_cf(cfg, spare, end - begin)
+                finally:
+                    spare.unlink(missing_ok=True)
+                if len(alt.split()) > len(raw.split()):
+                    log.info("piece %s: whisper gave %s words instead of %s",
+                             tag, len(alt.split()), len(raw.split()))
+                    raw = alt
+                else:
+                    log.warning("piece %s: no engine could read %.1f min from %s",
+                                tag, minutes, begin)
             return raw
 
         for index, (start, length) in enumerate(pieces, start=1):
