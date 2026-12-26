@@ -64,7 +64,7 @@ class Config:
     terms_file: Path = DEFAULT_TERMS
     max_minutes: int = 0        # 0 = no cap: a lecture of any length is split into parts
     max_file_mb: int = BOT_API_DOWNLOAD_LIMIT_MB
-    chunk_seconds: int = 1800        # half an hour per request: the fewest calls that stay under the token budget
+    chunk_seconds: int = 540         # nine minutes per request: the longest piece the model still reads cleanly
     keep_audio: bool = False
     # Delivery
     output_formats: tuple[str, ...] = ("txt", "srt", "docx", "pdf")
@@ -108,7 +108,7 @@ class Config:
             terms_file=Path(_env("TERMS_FILE", str(DEFAULT_TERMS))),
             max_minutes=max(0, _env_int("MAX_MINUTES", 0)),
             max_file_mb=max(BOT_API_DOWNLOAD_LIMIT_MB, _env_int("MAX_FILE_MB", BOT_API_DOWNLOAD_LIMIT_MB)),
-            chunk_seconds=min(1800, max(180, _env_int("CHUNK_SECONDS", 1800))),
+            chunk_seconds=min(1800, max(180, _env_int("CHUNK_SECONDS", 540))),
             keep_audio=_env("KEEP_AUDIO", "0") in ("1", "true", "yes"),
             output_formats=tuple(
                 f.strip() for f in _env("OUTPUT_FORMATS", "txt,srt,docx,pdf").split(",") if f.strip()
