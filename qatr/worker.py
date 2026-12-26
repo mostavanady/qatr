@@ -18,6 +18,7 @@ import requests
 
 from .audio import AudioError, detect_silences, extract_chunk, has_audio, plan_chunks, probe_duration
 from .config import BOT_API_DOWNLOAD_LIMIT_MB, DISPLAY_NAME, NAME_AR, Config
+from .engines import QuotaError
 from .formats import DocMeta, write_docx, write_pdf, write_srt, write_txt
 from .stitch import dedupe_join
 from .telegram import Telegram, TelegramError
@@ -47,6 +48,7 @@ MESSAGES = {
         "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
     ),
     "no_audio": "الملف ده مفيهوش صوت.",
+    "quota": "الحصة خلصت النهاردة 🙏\nجرّب تاني بعد نص الليل.",
     "download_failed": "مش عارف أنزّل الملف من تليجرام. ابعته تاني.",
 }
 
@@ -216,6 +218,10 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         store.set_status(job["id"], "done", duration=duration)
         return "done"
 
+    except QuotaError:
+        store.set_status(job["id"], "failed", error="quota")
+        say(MESSAGES["quota"])
+        return "failed"
     except (TelegramError, AudioError) as exc:
         store.set_status(job["id"], "failed", error=str(exc)[:300])
         say(MESSAGES["failed"].format(error=exc))
