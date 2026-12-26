@@ -20,7 +20,7 @@ jobs:
           set -euo pipefail
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
           SHORT="تفريغ محاضراتك جاهز للمذاكرة"
-          DESC="أنا قَطْر — بفرّغ محاضراتك وأرجّعلك النص جاهز للمذاكرة."
+          DESC="أنا قَطْر — بفرّغ تسجيلات محاضراتك وأرجّعلك النص مكتوب وجاهز للمذاكرة، في تليجرام ومن غير أي برامج."
           CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"},{"command":"cancel","description":"تلغي آخر طلب"}]}'
 
           echo "== setMyShortDescription"
