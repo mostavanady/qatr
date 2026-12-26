@@ -42,7 +42,6 @@ MESSAGES = {
     "link_too_big": "الملف اللي في اللينك {size:.0f} ميجا، وده أكبر من الحد اللي شغال عليه دلوقتي.",
     "too_long": "التسجيل {minutes:.0f} دقيقة، والحد {limit} دقيقة. قسّمه جزئين وابعتهم ورا بعض.",
     "working": "بفرّغ… الجزء {done} من {total}",
-    "done": "خلصت ✅\nالمدة {length}، {words} كلمة، والمصطلحات الإنجليزية اتحفظت: {terms}",
     "failed": (
         "حصلت مشكلة وأنا بفرّغ التسجيل، ومقدرتش أكمّله.\n"
         "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
@@ -199,9 +198,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
         written: list[tuple[Path, str]] = []
         if "txt" in cfg.output_formats:
-            written.append((write_txt(work / "transcript.txt", meta, text), "التفريغ نص"))
+            written.append((write_txt(work / "transcript.txt", meta, text), "نص"))
         if "srt" in cfg.output_formats:
-            written.append((write_srt(work / "transcript.srt", timed), "الترجمة بالتوقيتات"))
+            written.append((write_srt(work / "transcript.srt", timed), "ترجمة"))
         if "docx" in cfg.output_formats:
             written.append((write_docx(work / "transcript.docx", meta, text), "Word"))
         if "pdf" in cfg.output_formats:
@@ -209,13 +208,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             written.append((write_pdf(work / "transcript.pdf", meta, sections), "PDF"))
 
         for path, caption in written:
-            tg.send_document(chat_id, path, caption=f"{caption} • {NAME_AR}")
+            tg.send_document(chat_id, path, caption=caption)
 
-        words = len(text.split())
-        minutes = duration / 60
-        say(MESSAGES["done"].format(
-            length=f"{minutes:.0f} دقيقة" if minutes >= 1 else "أقل من دقيقة", words=words,
-            terms="، ".join(meta.terms) if meta.terms else "لا شيء"))
         store.set_status(job["id"], "done", duration=duration)
         return "done"
 
