@@ -19,6 +19,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
 class KVStore:
     def __init__(self, account_id: str, namespace_id: str, api_token: str):
         self.base = (f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
@@ -107,7 +111,24 @@ class KVStore:
                 if duration is not None:
                     job["duration_s"] = duration
                 self._put(f"job:{status}:{job.get('created_at') or _now()}:{job_id}", job)
+                if status in ("done", "failed"):
+                    self._finish(job, status, duration)
                 return
+
+    def _finish(self, job: dict, status: str, duration: float | None) -> None:
+        """Free the user's slot and record the audio minutes they used today."""
+        chat_id = job.get("chat_id")
+        if chat_id is None:
+            return
+        self._delete(f"active:{chat_id}")
+        if status != "done" or not duration:
+            return
+        key = f"usage:{chat_id}:{_today()}"
+        current = self._get(key) or {}
+        self._put(key, {
+            "seconds": float(current.get("seconds") or 0) + float(duration),
+            "jobs": int(current.get("jobs") or 0) + 1,
+        })
 
     def get(self, job_id: str) -> dict | None:
         for status in STATUSES:
