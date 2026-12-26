@@ -18,7 +18,8 @@ const REPEAT_QUIPS = [
 const AUDIO_EXT = [".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac",
   ".amr", ".3gp", ".mp4", ".mov", ".mkv", ".webm"];
 
-const LIMIT_MB = 20;
+const LIMIT_MB = 20;          // Telegram cloud API download cap
+const FOLDER_LINK = /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//;
 
 function welcome(name, quip) {
   const hi = name ? `أهلاً يا ${name} 👋` : "أهلاً 👋";
@@ -32,9 +33,10 @@ const HELP_TEXT =
   "ابعت تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو لحد ٢٠ ميجا) أو لينك مباشر للملف.\n" +
   "الحد ١٢٠ دقيقة للتسجيل.\n/status • /cancel";
 
-function tooBig(sizeMb) {
-  return `الملف ${Math.round(sizeMb)} ميجا، وتليجرام مش بيسمح للبوت ينزّل أكتر من ${LIMIT_MB} ميجا.\n` +
-    "أسهل حل: ابعته Voice Note (تليجرام بيضغطه تلقائي)، أو اضغطه، أو ابعت لينك مباشر.";
+function tooBig(sizeMb, limitMb) {
+  return `الملف ${Math.round(sizeMb)} ميجا، وده أكبر من اللي أقدر أستقبله من تليجرام 🙏\n` +
+    `أسهل حل: ارفعه على Google Drive أو Dropbox، خلّيه مفتوح للكل (Anyone with the link)، ` +
+    `وابعتلي اللينك هنا — هجيبه وأفرّغه عادي.`;
 }
 
 async function send(env, chatId, text) {
@@ -156,8 +158,9 @@ async function handle(env, message) {
 
   const media = fileFrom(message);
   if (media) {
-    if (media.file_size > LIMIT_MB * 1024 * 1024) {
-      await send(env, chatId, tooBig(media.file_size / (1024 * 1024)));
+    const limitMb = Number(env.MAX_FILE_MB || LIMIT_MB);
+    if (media.file_size > limitMb * 1024 * 1024) {
+      await send(env, chatId, tooBig(media.file_size / (1024 * 1024), limitMb));
       return;
     }
     const job = {
@@ -176,6 +179,10 @@ async function handle(env, message) {
   }
 
   if (/^https?:\/\/\S+$/.test(text)) {
+    if (FOLDER_LINK.test(text)) {
+      await send(env, chatId, "اللينك ده فولدر مش ملف. افتحه، دوس على المحاضرة نفسها، وابعتلي لينك الملف.");
+      return;
+    }
     const job = {
       id: crypto.randomUUID().replace(/-/g, "").slice(0, 16),
       chat_id: chatId, user_id: from.id || null, username: from.username || "",
