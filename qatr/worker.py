@@ -291,7 +291,13 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             # the term repair reads the WHOLE lecture: glossary first, then the
             # fix, then a verification pass
             say(MESSAGES["polishing"])
-            text, fixes, stats = latinize.repair_lecture(text, cfg, known=terms)
+            try:
+                text, fixes, stats = latinize.repair_lecture(text, cfg, known=terms)
+            except Exception:          # noqa: BLE001 - never lose a finished transcript
+                # the repair is an improvement, not a requirement: a quota wall or
+                # a bug here still delivers the stage-one transcript
+                log.exception("term repair failed - sending the transcript uncorrected")
+                stats = {"failed": True}
             log.info("coverage: %s words over %.1f speaking minutes = %.0f words per speaking minute",
                      len(text.split()), speech / 60, len(text.split()) / (speech / 60))
             log.info("repair: glossary %s, fixes %s, words %s -> %s, drift %.2f%%, left %s, "
