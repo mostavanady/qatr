@@ -1,13 +1,5 @@
 """Put English scientific terms back into Latin letters.
 
-log = logging.getLogger(__name__)
-
-
-def _looks_like_quota(message: str) -> bool:
-    low = (message or "").lower()
-    return any(word in low for word in ("429", "resource_exhausted", "quota",
-                                        "rate limit", "too many requests"))
-
 The transcriber has no developer-instruction channel, so it sometimes writes a
 term the lecturer said in English with Arabic letters ("الامبينجمنت سندروم").
 This module asks a small text model to *find* such fragments, then applies the
@@ -17,20 +9,18 @@ rendering of the English term. Anything else in the transcript is untouched.
 from __future__ import annotations
 
 import difflib
-import logging
 import json
+import logging
 import re
 
-_LETTERS = {
-    "ا": "a", "أ": "a", "إ": "a", "آ": "a", "ب": "b", "ت": "t", "ث": "th", "ج": "j",
-    "ح": "h", "خ": "kh", "د": "d", "ذ": "dh", "ر": "r", "ز": "z", "س": "s", "ش": "sh",
-    "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a", "غ": "gh", "ف": "f", "ق": "k",
-    "ك": "k", "ل": "l", "م": "m", "ن": "n", "ه": "h", "و": "w", "ي": "y", "ى": "a",
-    "ة": "a", "ء": "", "ئ": "y", "ؤ": "w",
-}
-_DIACRITICS = dict.fromkeys(
-    map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None
-)
+log = logging.getLogger(__name__)
+
+
+def _looks_like_quota(message: str) -> bool:
+    low = (message or "").lower()
+    return any(word in low for word in ("429", "resource_exhausted", "quota",
+                                        "rate limit", "too many requests"))
+
 
 PROMPT = """You are an Egyptian physiotherapy and medical lecturer's assistant with expert
 knowledge of anatomy, physiology, pathology, tests, exercises, equipment and drugs.
