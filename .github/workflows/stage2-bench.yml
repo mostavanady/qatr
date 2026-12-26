@@ -65,7 +65,9 @@ jobs:
               took = time.time() - started
               print(f"{model}: {took:.1f}s, words {stats['words_before']} -> {stats['words_after']}, "
                     f"drift {stats['drift']*100:.1f}%, latin {stats['latin_before']*100:.1f}% -> "
-                    f"{stats['latin_after']*100:.1f}%, rejected {stats['rejected']}, calls {stats['calls']}")
+                    f"{stats['latin_after']*100:.1f}%, clean {stats.get('clean','-')}, "
+                    f"calls {stats['calls']}, clean_latin {stats.get('clean_latin','-')}, "
+                    f"sentences {stats.get('clean_sentences','-')}")
               print("  sample:", out[:300].replace("\n", " "))
               if model == "gemini-3.5-flash-lite":
                   requests.put(f"{base}/values/debug:stage2_out",
