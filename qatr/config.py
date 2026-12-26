@@ -53,6 +53,7 @@ class Config:
     d1_account_id: str = ""
     d1_database_id: str = ""
     d1_api_token: str = ""
+    kv_namespace_id: str = ""
     sqlite_path: Path = Path("/tmp/qatr/jobs.db")
     # Pipeline
     work_dir: Path = Path("/tmp/qatr")
@@ -92,6 +93,7 @@ class Config:
             d1_account_id=_env("D1_ACCOUNT_ID"),
             d1_database_id=_env("D1_DATABASE_ID"),
             d1_api_token=_env("D1_API_TOKEN"),
+            kv_namespace_id=_env("KV_NAMESPACE_ID"),
             sqlite_path=Path(_env("SQLITE_PATH", str(work / "jobs.db"))),
             work_dir=work,
             terms_file=Path(_env("TERMS_FILE", str(DEFAULT_TERMS))),
@@ -104,6 +106,10 @@ class Config:
             webhook_secret=_env("WEBHOOK_SECRET"),
             public_base_url=_env("PUBLIC_BASE_URL"),
         )
+
+    @property
+    def uses_kv(self) -> bool:
+        return bool(self.cf_account_id and self.kv_namespace_id and self.cf_api_token)
 
     @property
     def uses_d1(self) -> bool:
