@@ -2,7 +2,7 @@
 
 The whole pipeline lives in `process_job`:
 
-    fetch the file -> cut it into 10-minute pieces -> transcribe each piece
+    fetch the file -> cut it into 9-minute pieces -> transcribe each piece
     -> check every piece carries speech -> join them
     -> check the whole transcript against the running time
     -> write the PDF and the TXT -> send them
@@ -17,6 +17,7 @@ import re
 import shutil
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 
 from .audio import AudioError, detect_silences, extract_chunk, has_audio, plan_chunks, probe_duration
@@ -33,7 +34,7 @@ MESSAGES = {
     "not_audio": "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت.",
     "unclear": "الصوت مش مفهوم. ابعت التسجيل تاني بصوت أوضح.",
     "quota": "في ضغط على البوت دلوقتي، استنى شوية وجرّب تاني",
-    "gap": ("الجزء {where} من التسجيل مش اتفهم.\n"
+    "gap": ("الجزء من الدقيقة {where} في التسجيل مش اتفهم.\n"
             "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
 }
 
@@ -148,7 +149,7 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return stop("no audio stream", MESSAGES["not_audio"])
 
         duration = probe_duration(source)
-        pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source))
+        pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=60)
         engine = engine or _engine_for(cfg)
         text, gaps = _transcribe(cfg, engine, source, work, pieces)
 
@@ -164,7 +165,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         log.info("transcript: %s words, %.0f per minute, Latin %.1f%%",
                  len(text.split()), per_minute, latin_share(text))
 
-        title = Path(job.get("file_name") or "محاضرة").stem or "محاضرة"
+        title = Path(job.get("file_name") or "").stem
+        if not title or title.lower() in ("voice", "lecture", "audio", "video", "file"):
+            title = f"محاضرة {date.today().isoformat()}"
         meta = DocMeta.now(title, duration, mode="verbatim",
                            model=getattr(engine, "name", cfg.engine))
         _deliver(work, meta, text, job, tg)
