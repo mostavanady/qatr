@@ -1,66 +1,55 @@
-# قَطْر | Train — one polling run every 5 minutes.
-#
-# Why this shape: he has no payment card, so there is no free always-on VM.
-# GitHub Actions on a public repository is free and unlimited, so each run
-# polls Telegram, answers messages, transcribes one lecture, and commits the
-# queue back to the repo.
-#
-# Latency cost, plainly: a few minutes per job, and GitHub can start a run late.
-name: qatr-poll
+name: qatr
 
 on:
+  repository_dispatch:
+    types: [qatr_job]
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: qatr
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
-concurrency:
-  group: qatr-poll
-  cancel-in-progress: false
-
 jobs:
-  poll:
+  run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
+          cache: pip
 
-      - name: ffmpeg + Arabic fonts
+      - name: Install
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-hosny-amiri
+          python -m pip install --quiet --upgrade pip
+          pip install --quiet -r requirements.txt
 
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: qatr-pip-${{ hashFiles('requirements.txt') }}
-
-      - name: Python packages
-        run: pip install -q -r requirements.txt
-
-      - name: Poll, answer, transcribe one job
+      - name: One recording from the webhook
+        if: github.event_name == 'repository_dispatch'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENGINE: gemini
-          WORK_DIR: /tmp/qatr
-        run: python -m qatr.cli poll --state state/queue.json --max-jobs 1
-
-      - name: Commit the queue back
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          JOB_PAYLOAD: ${{ toJson(github.event.client_payload) }}
         run: |
-          git config user.name "qatr"
-          git config user.email "actions@users.noreply.github.com"
-          git add state/queue.json
-          if git diff --cached --quiet; then
-            echo "state unchanged"
-          else
-            git commit -m "state: $(date -u +%FT%TZ)"
-            git push
-          fi
+          printf '%s' "$JOB_PAYLOAD" > /tmp/job.json
+          python -m qatr.cli job --payload-file /tmp/job.json
+
+      - name: Safety net (queued jobs the dispatch missed)
+        if: github.event_name != 'repository_dispatch'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+        run: python -m qatr.cli drain --max-jobs 1
