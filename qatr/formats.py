@@ -22,6 +22,7 @@ class DocMeta:
     mode: str = "verbatim"
     model: str = ""
     terms: tuple[str, ...] = ()
+    words: int = 0
 
     @property
     def duration_text(self) -> str:
@@ -53,7 +54,7 @@ def _protect_latin(text: str) -> str:
 def write_txt(path: Path, meta: DocMeta, text: str) -> Path:
     header = [
         meta.title,
-        f"المدة: {meta.duration_text}   |   النمط: {meta.mode}   |   الموديل: {meta.model}",
+        f"المدة: {meta.duration_text}   |   الكلمات: {meta.words}   |   الموديل: {meta.model}",
         f"تاريخ التفريغ: {meta.date}",
         f"مصطلحات إنجليزي اتحفظت: {', '.join(meta.terms) if meta.terms else 'لا شيء'}",
         "=" * 60,
@@ -194,7 +195,7 @@ def write_pdf(path: Path, meta: DocMeta, sections: list[tuple[float | None, str]
 
     chips = "".join(
         f'<span class="chip">{html.escape(str(value))}</span>'
-        for value in (meta.duration_text, meta.date) if value
+        for value in (meta.duration_text, f"{meta.words} كلمة", meta.date) if value
     )
     terms = [t for t in (meta.terms or []) if t][:28]
     term_chips = "".join(f'<span class="tchip ltr">{html.escape(t)}</span>' for t in terms)
