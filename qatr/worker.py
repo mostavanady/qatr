@@ -41,7 +41,7 @@ MESSAGES = {
 }
 
 FLOOR = 40                 # below this a piece carries no usable speech
-WHOLE_MIN, WHOLE_MAX = 60, 150   # the whole lecture, words per minute
+WHOLE_MIN, WHOLE_MAX = 90, 140   # the whole lecture, words per minute
 TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
 CEILING = 220              # above this the answer ran away
 ATTEMPTS = 1               # one request per piece: the retry only happens when the result is off
@@ -290,7 +290,15 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                 return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
+        sentences_before = len([s for s in re.split(r"(?<=[.!?؟])\s+", text) if s.strip()])
         text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
+        text, spelling = termsfix.fix_spelling(text, cfg)
+        log.info("spelling pass: %s fixes %s", len(spelling), spelling[:10])
+        sentences_after = len([s for s in re.split(r"(?<=[.!?؟])\s+", text) if s.strip()])
+        if sentences_after < sentences_before * 0.95:
+            log.error("the model dropped sentences (%d -> %d) - refusing its text",
+                      sentences_before, sentences_after)
+            return stop("sentences lost", MESSAGES["unclear"])
         log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
                  terms_stats.get("terms"), terms_stats.get("latin_before"),
                  terms_stats.get("latin_after"))
