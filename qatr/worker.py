@@ -7,6 +7,7 @@ job at a time, and a job that is claimed is marked running before any work.
 from __future__ import annotations
 
 import logging
+import hashlib
 import os
 import shutil
 import tempfile
@@ -42,6 +43,8 @@ MESSAGES = {
     "link_too_big": "الملف اللي في اللينك كبير أوي عليّ دلوقتي",
     "working": "بفرّغ… الجزء {done} من {total}",
     "polishing": "بظبط المصطلحات…",
+    "cached": "المحاضرة دي متفرغة قبل كده — دي الملفات.",
+    "cached_hint": "لو عايز تفريغ جديد اضغط الزرار اللي تحت.",
     "failed": (
         "حصلت مشكلة وأنا بفرّغ التسجيل، ومقدرتش أكمّله.\n"
         "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
@@ -128,6 +131,35 @@ def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
     return tg.download(file_path, dest)
 
 
+
+def fingerprint(path: Path) -> str:
+    """SHA-256 of the recording itself: the same file always gives the same key."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _deliver(cfg: Config, work: Path, meta, text: str,
+             timed: list[tuple[float, float, str]], job: dict, tg: Telegram) -> None:
+    """Write the requested formats from the transcript and send them."""
+    written: list[tuple[Path, str]] = []
+    if "txt" in cfg.output_formats:
+        written.append((write_txt(work / "transcript.txt", meta, text), "نص"))
+    if "srt" in cfg.output_formats:
+        written.append((write_srt(work / "transcript.srt", timed), "ترجمة"))
+    if "docx" in cfg.output_formats:
+        written.append((write_docx(work / "transcript.docx", meta, text), "Word"))
+    if "pdf" in cfg.output_formats:
+        sections = [(None if i == 0 else start, piece)
+                    for i, (start, _end, piece) in enumerate(timed)]
+        written.append((write_pdf(work / "transcript.pdf", meta, sections), "PDF"))
+    for path, caption in written:
+        # the file arrives named after the lecture, not "transcript"
+        tg.send_document(job["chat_id"], path, filename=f"{meta.title}{path.suffix}", caption=caption)
+
+
 def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                 engine=None) -> str:
     """Run one claimed job. Returns the final status."""
@@ -160,6 +192,23 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return "failed"
 
         duration = probe_duration(source)
+        cache_key = f"lecture:{fingerprint(source)}"
+        cached = None if job.get("force") else store._get(cache_key)
+        if cached and cached.get("text"):
+            text = cached["text"]
+            title = Path(job.get("file_name") or "محاضرة").stem or "محاضرة"
+            meta = DocMeta.now(title, cached.get("seconds") or duration, mode="verbatim",
+                               model="cache")
+            meta.terms = tuple(Vocabulary.load(cfg.terms_file).detect_english(text))
+            say(MESSAGES["cached"])
+            tg.send_message(chat_id, MESSAGES["cached_hint"],
+                            reply_markup={"inline_keyboard": [[
+                                {"text": "فرّغها من جديد",
+                                 "callback_data": f"re:{cache_key.split(':', 1)[1]}"}]]})
+            _deliver(cfg, work, meta, text, [(0.0, duration, text)], job, tg)
+            store.set_status(job["id"], "done", duration=duration)
+            return "done"
+
         silences = detect_silences(source)
         quiet = sum(max(0.0, end - start) for start, end in silences)
         speech = max(duration - quiet, 1.0)
@@ -260,21 +309,15 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         meta = DocMeta.now(title, duration, mode="verbatim", model=getattr(engine, "name", cfg.engine))
         meta.terms = tuple(vocab.detect_english(text))
 
-        written: list[tuple[Path, str]] = []
-        if "txt" in cfg.output_formats:
-            written.append((write_txt(work / "transcript.txt", meta, text), "نص"))
-        if "srt" in cfg.output_formats:
-            written.append((write_srt(work / "transcript.srt", timed), "ترجمة"))
-        if "docx" in cfg.output_formats:
-            written.append((write_docx(work / "transcript.docx", meta, text), "Word"))
-        if "pdf" in cfg.output_formats:
-            sections = [(None if i == 0 else timed[i][0], t) for i, t in enumerate(texts)]
-            written.append((write_pdf(work / "transcript.pdf", meta, sections), "PDF"))
+        _deliver(cfg, work, meta, text, timed, job, tg)
 
-        for path, caption in written:
-            # the file arrives named after the lecture, not "transcript"
-            tg.send_document(chat_id, path, filename=f"{title}{path.suffix}", caption=caption)
-
+        try:                           # one write per lecture, and no user data
+            store._put(cache_key, {"text": text, "seconds": duration,
+                                   "file_id": job.get("file_id"),
+                                   "file_name": job.get("file_name"),
+                                   "file_size": job.get("file_size")})
+        except Exception:              # noqa: BLE001 - the cache must never fail a job
+            log.exception("cache write failed")
         store.set_status(job["id"], "done", duration=duration)
         return "done"
 
