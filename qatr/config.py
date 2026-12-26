@@ -52,6 +52,7 @@ class Config:
     repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
     stage2_model: str = "gemini-3.5-flash-lite"  # STAGE2_MODEL (3.8-flash allows only 20 calls a day)
     stage2_provider: str = "gemini"             # STAGE2_PROVIDER: gemini | cf
+    stage2_clean: bool = True                   # a guarded cleaning pass after the terms
     # Queue storage
     d1_account_id: str = ""
     d1_database_id: str = ""
@@ -97,6 +98,7 @@ class Config:
             repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
             stage2_model=_env("STAGE2_MODEL", "gemini-3.5-flash-lite"),
             stage2_provider=(_env("STAGE2_PROVIDER", "gemini") or "gemini").lower(),
+            stage2_clean=_env("STAGE2_CLEAN", "1") not in ("0", "false", "False"),
             d1_account_id=_env("D1_ACCOUNT_ID"),
             d1_database_id=_env("D1_DATABASE_ID"),
             d1_api_token=_env("D1_API_TOKEN"),
