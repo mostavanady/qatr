@@ -22,11 +22,12 @@ log = logging.getLogger("qatr.poll")
 
 TEXT = {
     "start": (
-        "أهلاً، أنا قَطْر 👋\n"
-        "ابعتلي تسجيل المحاضرة وأرجّعلك:\n"
-        "• التفريغ نص TXT\n• ملف Word\n• ترجمة بتوقيتات SRT\n• PDF منسّق\n\n"
-        "الملف لحد ٢٠ ميجا — لو أكبر ابعته Voice Note أو لينك مباشر.\n"
-        "/status حالة طلباتك • /cancel تلغي آخر طلب"
+        "أهلاً{name} 👋\n"
+        "أنا قَطْر، بفرّغ محاضراتك وأرجّعلك النص مكتوب جاهز للمذاكرة.\n\n"
+        "ابعتلي تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو لحد ٢٠ ميجا) أو لينك مباشر، وأرجّعلك:\n"
+        "• النص كامل TXT\n• ملف Word\n• ترجمة بتوقيتات SRT\n• PDF منسّق\n\n"
+        "/status حالة طلباتك • /cancel تلغي آخر طلب\n\n"
+        "{quip}"
     ),
     "help": (
         "ابعت تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو لحد ٢٠ ميجا) أو لينك مباشر للملف.\n"
@@ -43,6 +44,32 @@ TEXT = {
     "nothing": "مفيش طلبات شغالة عندك.",
     "cancelled": "تمام، شلت آخر طلب لسه ما بدأش.",
 }
+
+FIRST_QUIP = "سايب الفنجان على النار ومستنيك ☕"
+
+REPEAT_QUIPS = [
+    "تاني؟ 😄 حاضر، بس أنا مش بطل سبام، أنا بطل تفريغ.",
+    "لسه بتسلّم عليّا؟ ابعت المحاضرة على طول أحسن 😄",
+    "/start تاني مش هيخلّيني أسرع، بس أنا مبسوط إنك هنا 🚆",
+    "كل /start بزوّق زغرودة وأستنى المحاضرة 🎉",
+    "شكلك بتتأكد إني صاحي. صاحي، والفنجان على النار ☕",
+    "خلاص عرفناك يا نجم، هات المحاضرة بقى 😄",
+]
+
+REPEAT_TEMPLATE = (
+    "{quip}\n\n"
+    "ابعت تسجيل المحاضرة وأنا أرجّعلك النص وWord وSRT وPDF. /help لو محتاج تفاصيل."
+)
+
+
+def _cmd_key(update: dict) -> tuple | None:
+    """Group repeated identical commands in one batch so a spam of /start gets one reply."""
+    message = update.get("message") or update.get("edited_message") or {}
+    text = (message.get("text") or "").strip()
+    if not text.startswith("/"):
+        return None
+    return (message.get("chat", {}).get("id"), text.split()[0].split("@")[0])
+
 
 AUDIO_EXT = (".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac",
              ".amr", ".3gp", ".mp4", ".mov", ".mkv", ".webm")
@@ -75,8 +102,19 @@ def handle_update(cfg: Config, tg: Telegram, store: JsonStore, update: dict) -> 
     text = (message.get("text") or "").strip()
     store.add_user(chat_id, sender.get("username"))
 
-    if text.startswith(("/start", "/help")):
-        tg.send_message(chat_id, TEXT["start"] if text.startswith("/start") else TEXT["help"])
+    if text.startswith("/help"):
+        tg.send_message(chat_id, TEXT["help"])
+        return
+    if text.startswith("/start"):
+        user = store.state["users"].setdefault(str(chat_id), {})
+        user["starts"] = int(user.get("starts", 0)) + 1
+        starts = user["starts"]
+        name = (sender.get("first_name") or sender.get("username") or "").strip()
+        if starts == 1:
+            body = TEXT["start"].format(name=(" يا " + name) if name else "", quip=FIRST_QUIP)
+        else:
+            body = REPEAT_TEMPLATE.format(quip=REPEAT_QUIPS[(starts - 2) % len(REPEAT_QUIPS)])
+        tg.send_message(chat_id, body)
         return
     if text.startswith("/status"):
         counts = store.counts()
@@ -130,12 +168,21 @@ def poll_once(cfg: Config, state_path: Path | str, max_jobs: int = 1,
         pass
 
     updates = tg.get_updates(offset=store.state["offset"] or None, timeout=0)
-    for update in updates[:fetch_limit]:
+    batch = updates[:fetch_limit]
+    last_cmd: dict = {}
+    for update in batch:
+        key = _cmd_key(update)
+        if key is not None:
+            last_cmd[key] = update["update_id"]
+    for update in batch:
         try:
             handle_update(cfg, tg, store, update)
         except Exception:            # noqa: BLE001 - one bad update must not stop the run
             log.exception("update %s failed", update.get("update_id"))
         store.state["offset"] = int(update["update_id"]) + 1
+        key = _cmd_key(update)
+        if key is not None and last_cmd.get(key) != update["update_id"]:
+            continue
 
     processed = 0
     engine = None
