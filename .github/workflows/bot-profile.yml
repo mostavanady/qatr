@@ -21,14 +21,11 @@ jobs:
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
           SHORT="تفريغ محاضراتك جاهز للمذاكرة"
           DESC=$(cat <<'EOF'
-          أنا قَطْر — بفرّغ تسجيلات المحاضرات وأرجّعلك النص مكتوب بالكامل.
-          ابعت أو حوّل التسجيل، واختار تستلمه إزاي: PDF منسق للمذاكرة، ملف Word، نص TXT، أو ترجمة بتوقيتات SRT.
-          الملف منسق ومقسم لمقاطع بألوان، وبيوصلك في نفس الشات.
-
-          ابدأ بـ /start
+          أنا قَطْر — بفرّغ تسجيلات المحاضرات وأرجّعلك النص كامل جاهز للمذاكرة: ملف PDF منسّق وملف نص.
+          ابعت أو حوّل المحاضرة وأنا أبعتهالك في نفس الشات.
           EOF
           )
-          CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"},{"command":"cancel","description":"تلغي آخر طلب"}]}'
+          CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"}]}'
 
           echo "== setMyShortDescription"
           curl -s -X POST "$API/setMyShortDescription" --data-urlencode "short_description=$SHORT" | jq -c '{ok, description}'
