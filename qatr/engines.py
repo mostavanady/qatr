@@ -201,10 +201,12 @@ class GeminiEngine:
         try:
             config = _transcription_config(types, terms)
             try:
-                # an instruction alongside the audio: English words come out in
-                # Latin letters from the start, so stage two has less to fix
+                # an instruction alongside the audio: the model writes the lecture
+                # as readable text with the English in Latin letters from the start
                 response = self._generate([uploaded, types.Part(text=TRANSCRIBE_HINT)], config)
-            except Exception:            # noqa: BLE001 - this model may refuse it
+            except Exception as exc:     # noqa: BLE001 - this model may refuse it
+                log.warning("the instruction part was refused (%s) - transcribing without it",
+                            str(exc)[:160])
                 response = self._generate(uploaded, config)
         finally:
             self._delete(uploaded)
