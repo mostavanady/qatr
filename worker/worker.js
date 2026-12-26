@@ -215,11 +215,15 @@ async function queueAhead(env, job) {
   return ahead;
 }
 
-// No numbers, ever: the user is told it started, and that a queue makes it
-// slower. A made-up duration is worse than none.
+// A number only when the queue is genuinely long, and then only a coarse word:
+// twenty recordings run at once, so a wait is measured in waves of about twelve
+// minutes (the measured run time of a lecture), never in a precise figure.
 function waitLine(ahead) {
   if (ahead <= 0) return "هبدأ فيه وأبعتهولك أول ما يخلص.";
-  return "فيه ناس قبلك، هياخد وقت أطول شوية — هبعتلك أول ما يخلص.";
+  if (ahead < 10) return "فيه ناس قبلك، هياخد وقت أطول شوية — هبعتلك أول ما يخلص.";
+  const minutes = Math.ceil(ahead / 20) * 12;
+  const bucket = minutes <= 15 ? "ربع ساعة" : minutes <= 35 ? "نص ساعة" : "ساعة";
+  return `فيه زحمة دلوقتي، هياخد حوالي ${bucket}.`;
 }
 
 async function keyFor(env, prefix, jobId) {
