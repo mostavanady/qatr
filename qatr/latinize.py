@@ -501,8 +501,6 @@ def repair_lecture(text: str, cfg, client=None,
 
     clean_stats: dict = {}
     out, filler = strip_filler(out)
-    out, repeats2 = dedupe_adjacent(out)
-    repeats += repeats2
 
     if getattr(cfg, "stage2_clean", True):
         try:
@@ -513,6 +511,8 @@ def repair_lecture(text: str, cfg, client=None,
     out, hinted = hints_pass(out)
     applied.extend(hinted)
     out, repeats = dedupe_adjacent(out)
+    out, filler2 = strip_filler(out)
+    filler += filler2
     out, rejoined = join_broken(out)
     out, hinted2 = hints_pass(out)
     applied.extend(hinted2)
