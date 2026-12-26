@@ -46,13 +46,18 @@ Reply with JSON only, no prose:
 {"terms": [{"ar": "<fragment exactly as it appears, with any attached prefix>", "en": "<english term>"}]}
 If there is nothing to repair: {"terms": []}."""
 
-RETRY_PROMPT = """These Arabic fragments in a medical lecture transcript are probably English terms
-written in Arabic letters. Give the English term for each one you are sure about.
+RETRY_PROMPT = """You are checking an Egyptian-Arabic medical lecture transcript that has already been
+cleaned once. Some English terms are still written in Arabic letters.
 
-Fragments: {fragments}
+Below, each line has a fragment and the sentence it sits in. For every fragment that is an English
+term written in Arabic letters, give the correct English term. Many fragments are ordinary Arabic
+words that must stay Arabic ("الناس" = people, "فضلت" = I preferred, "تأثير" = effect); answer
+nothing for those. Use the sentence to decide.
+
+{fragments}
 
 Reply with JSON only: {"terms": [{"ar": "<fragment exactly as given>", "en": "<english term>"}]}
-Skip any fragment you are not sure about."""
+Skip every fragment you are not sure about."""
 
 
 def phonetic(arabic: str) -> str:
@@ -115,6 +120,34 @@ def apply(text: str, pairs: list[tuple[str, str]],
 def _ask(client, model: str, contents: list) -> str:
     response = client.models.generate_content(model=model, contents=contents)
     return getattr(response, "text", "") or ""
+
+
+def windows(text: str, size: int = 9000) -> list[str]:
+    """Split a transcript into model-sized windows, cutting between sentences."""
+    text = text or ""
+    if len(text) <= size:
+        return [text] if text.strip() else []
+    pieces, buf, length = [], [], 0
+    for sentence in re.split(r"(?<=[.!?؟])\s+", text):
+        buf.append(sentence)
+        length += len(sentence) + 1
+        if length >= size:
+            pieces.append(" ".join(buf))
+            buf, length = [], 0
+    if buf and " ".join(buf).strip():
+        pieces.append(" ".join(buf))
+    return pieces
+
+
+def _contexts(text: str, fragments: list[str], width: int = 110) -> str:
+    """One line per fragment: the fragment plus the sentence it sits in."""
+    lines = []
+    for index, fragment in enumerate(fragments, start=1):
+        at = text.find(fragment)
+        around = text[max(0, at - width): at + len(fragment) + width] if at >= 0 else ""
+        around = re.sub(r"\s+", " ", around).strip()
+        lines.append(f"{index}) fragment: {fragment}\n   sentence: {around}")
+    return "\n".join(lines)
 
 
 def candidates(text: str, known: list[str] | None = None) -> list[str]:
@@ -208,29 +241,41 @@ def repair(text: str, cfg, client=None,
             return text, []
 
     models = [getattr(cfg, "repair_model", "") or "", cfg.summary_model]
+    models = [m for m in models if m]
     pairs: list[tuple[str, str]] = []
-    for model in [m for m in models if m]:
-        try:
-            pairs = parse_terms(_ask(client, model, [PROMPT, text[:12000]]))
-        except Exception:                 # quota or a bad model: try the next one
-            continue
-        if pairs:
+    seen: set[str] = set()
+    # A long chunk is read in windows: the model never sees 12k characters and
+    # quietly stops halfway, which is how terms survived in Arabic.
+    for window in windows(text):
+        for model in models:
+            try:
+                found = parse_terms(_ask(client, model, [PROMPT, window]))
+            except Exception:             # quota or a bad model: try the next one
+                continue
+            for fragment, english in found:
+                if fragment not in seen:
+                    seen.add(fragment)
+                    pairs.append((fragment, english))
             break
 
     out, applied = apply(text, pairs, known)
 
     # Verification: anything still in Arabic letters that sounds like a known term
-    # gets one more targeted attempt with a different model.
-    remaining = candidates(out, known)[:40]
-    if remaining:
+    # gets another attempt, with the sentence around it so real Arabic words
+    # ("الناس", "فضلت") are not turned into English.
+    remaining = candidates(out, known)[:160]
+    for start in range(0, len(remaining), 40):
+        batch = remaining[start:start + 40]
+        if not batch:
+            break
         try:
             raw = _ask(client, cfg.summary_model,
-                       [RETRY_PROMPT.format(fragments="\n".join(remaining[:40]))])
-            out2, applied2 = apply(out, parse_terms(raw), known)
-            if applied2:
-                out, applied = out2, applied + applied2
+                       [RETRY_PROMPT.format(fragments=_contexts(out, batch))])
         except Exception:
-            pass
+            break
+        out2, applied2 = apply(out, parse_terms(raw), known)
+        if applied2:
+            out, applied = out2, applied + applied2
 
     # Last, deterministic sweep for single words that cannot be anything else.
     out, auto = auto_fix(out, known or [])
