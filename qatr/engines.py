@@ -119,6 +119,27 @@ def _gemini_text(response) -> str:
     return (getattr(response, "text", None) or "").strip()
 
 
+def _transcription_config(types, terms: list[str]):
+    """Verbatim transcription settings, degrading quietly on older SDKs.
+
+    The Google SDK has moved these fields around between releases; a shape the
+    installed version rejects must not cost the whole lecture.
+    """
+    attempts = [
+        {"mode": "VERBATIM", "custom_vocabulary": terms or None, "language_codes": []},
+        {"mode": "VERBATIM"},
+        {},
+    ]
+    for kwargs in attempts:
+        try:
+            return types.GenerateContentConfig(
+                audio_transcription_config=types.AudioTranscriptionConfig(**kwargs)
+            )
+        except Exception:                # noqa: BLE001 - try the next shape
+            continue
+    return types.GenerateContentConfig()
+
+
 class GeminiEngine:
     name = "gemini"
 
@@ -142,13 +163,7 @@ class GeminiEngine:
         self.limiter.reserve(estimate)
         uploaded = self._upload(path)
         try:
-            config = types.GenerateContentConfig(
-                audio_transcription_config=types.AudioTranscriptionConfig(
-                    mode="VERBATIM",              # literal: nothing added, nothing dropped
-                    custom_vocabulary=terms or None,
-                    language_codes=[],            # auto: Arabic with English code-switching
-                )
-            )
+            config = _transcription_config(types, terms)
             response = self._generate(uploaded, config)
         finally:
             self._delete(uploaded)
