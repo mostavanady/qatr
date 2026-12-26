@@ -46,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
     poll.add_argument("--state", default="state/queue.json")
     poll.add_argument("--max-jobs", type=int, default=1)
 
+    job = sub.add_parser("job", help="process one job handed over by the webhook")
+    job.add_argument("--payload-file", required=True)
+
+    drain = sub.add_parser("drain", help="process queued jobs from Cloudflare KV")
+    drain.add_argument("--max-jobs", type=int, default=1)
+
     sub.add_parser("status", help="queue counts")
 
     args = parser.parse_args(argv)
@@ -70,6 +76,34 @@ def main(argv: list[str] | None = None) -> int:
 
         result = poll_once(cfg, args.state, max_jobs=args.max_jobs)
         print(json.dumps(result, ensure_ascii=False))
+        return 0
+
+    if args.command in ("job", "drain"):
+        from .kvstore import KVStore
+        from .telegram import Telegram
+        from .worker import _engine_for, process_job
+
+        if not cfg.uses_kv:
+            print("إعدادات KV ناقصة (CF_ACCOUNT_ID / KV_NAMESPACE_ID / CF_API_TOKEN)", file=sys.stderr)
+            return 2
+        store = KVStore(cfg.cf_account_id, cfg.kv_namespace_id, cfg.cf_api_token)
+        tg = Telegram(cfg.bot_token)
+        engine = _engine_for(cfg)
+        processed = 0
+        if args.command == "job":
+            job = json.loads(Path(args.payload_file).read_text(encoding="utf-8"))
+            job.setdefault("created_at", "")
+            store.set_status(job["id"], "running")
+            process_job(cfg, store, job, tg=tg, engine=engine)
+            processed = 1
+        else:
+            for _ in range(args.max_jobs):
+                job = store.claim_next()
+                if job is None:
+                    break
+                process_job(cfg, store, job, tg=tg, engine=engine)
+                processed += 1
+        print(json.dumps({"processed": processed, "counts": store.counts()}, ensure_ascii=False))
         return 0
 
     if args.command == "status":
