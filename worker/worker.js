@@ -149,10 +149,7 @@ async function usageSeconds(env, chatId) {
 }
 
 async function gate(env, chatId) {
-  const daily = Number(env.DAILY_MINUTES || 60) * 60;
-  if ((await usageSeconds(env, chatId)) >= daily) {
-    return `وصلت لحدك النهاردة (${Math.round(daily / 60)} دقيقة صوت) 🙏\nبكرة نكمل.`;
-  }
+  // No daily cap: one recording at a time is the only limit per person.
   const active = await env.QATR_KV.get(`active:${chatId}`);
   if (active) {
     const waiting = await keyFor(env, "job:awaiting:", active);
@@ -234,10 +231,9 @@ async function handle(env, message) {
     const pending = await listKeys(env, "job:pending:");
     const running = await listKeys(env, "job:running:");
     const used = Math.round((await usageSeconds(env, chatId)) / 60);
-    const daily = Number(env.DAILY_MINUTES || 60);
     const queue = pending.length + running.length;
     const head = queue ? `في الطابور: ${queue}` : "مفيش حد مستني دلوقتي";
-    await send(env, chatId, `${head}\nاستخدمت النهاردة: ${used} من ${daily} دقيقة.`);
+    await send(env, chatId, `${head}\nفرّغت النهاردة: ${used} دقيقة.`);
     return;
   }
   if (text.startsWith("/cancel")) {
