@@ -50,7 +50,7 @@ class Config:
     transcribe_model: str = "gemini-transcribe-1"
     summary_model: str = "gemini-3.5-flash-lite"
     repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
-    stage2_model: str = "gemini-3.8-flash"      # STAGE2_MODEL
+    stage2_model: str = "gemini-3.5-flash-lite"  # STAGE2_MODEL (3.8-flash allows only 20 calls a day)
     stage2_provider: str = "gemini"             # STAGE2_PROVIDER: gemini | cf
     # Queue storage
     d1_account_id: str = ""
@@ -95,7 +95,7 @@ class Config:
             transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-transcribe-1"),
             summary_model=_env("SUMMARY_MODEL", "gemini-3.5-flash-lite"),
             repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
-            stage2_model=_env("STAGE2_MODEL", "gemini-3.8-flash"),
+            stage2_model=_env("STAGE2_MODEL", "gemini-3.5-flash-lite"),
             stage2_provider=(_env("STAGE2_PROVIDER", "gemini") or "gemini").lower(),
             d1_account_id=_env("D1_ACCOUNT_ID"),
             d1_database_id=_env("D1_DATABASE_ID"),
