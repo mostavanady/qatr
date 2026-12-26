@@ -21,6 +21,7 @@ from .config import BOT_API_DOWNLOAD_LIMIT_MB, DISPLAY_NAME, NAME_AR, Config
 from .formats import DocMeta, write_docx, write_pdf, write_srt, write_txt
 from .stitch import dedupe_join
 from .telegram import Telegram, TelegramError
+from . import latinize
 from .terms import Vocabulary
 
 log = logging.getLogger("qatr.worker")
@@ -177,8 +178,11 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             extract_chunk(source, start, length, chunk)
             raw = engine.transcribe(chunk, length, terms)
             rewritten, _hits = vocab.rewrite(raw)
-            texts.append(rewritten)
-            timed.append((start, start + length, rewritten))
+            repaired, fixes = latinize.repair(rewritten, cfg, known=terms)
+            if fixes:
+                log.info("chunk %s: latinised %s", index, fixes)
+            texts.append(repaired)
+            timed.append((start, start + length, repaired))
             chunk.unlink(missing_ok=True)
 
         text = dedupe_join(texts)
