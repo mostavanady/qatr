@@ -132,18 +132,26 @@ def _transcription_config(types, terms: list[str]):
     The Google SDK has moved these fields around between releases; a shape the
     installed version rejects must not cost the whole lecture.
     """
+    # A long piece of Arabic runs past a default output cap and the tail of the
+    # part is silently dropped, so ask for the largest output the model allows
+    # and step down if this SDK or model refuses the number.
+    caps = [65536, 32768, 16384, None]
     attempts = [
         {"mode": "VERBATIM", "custom_vocabulary": terms or None, "language_codes": []},
         {"mode": "VERBATIM"},
         {},
     ]
-    for kwargs in attempts:
-        try:
-            return types.GenerateContentConfig(
-                audio_transcription_config=types.AudioTranscriptionConfig(**kwargs)
-            )
-        except Exception:                # noqa: BLE001 - try the next shape
-            continue
+    for cap in caps:
+        for kwargs in attempts:
+            try:
+                config = types.GenerateContentConfig(
+                    audio_transcription_config=types.AudioTranscriptionConfig(**kwargs)
+                )
+                if cap:
+                    config.max_output_tokens = cap
+                return config
+            except Exception:            # noqa: BLE001 - try the next shape
+                continue
     return types.GenerateContentConfig()
 
 
