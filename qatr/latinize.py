@@ -226,6 +226,50 @@ def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str,
     return text, applied
 
 
+# Confirmed mis-transliterations the model kept missing on real lectures
+# (geriatric lec 6 and PAD). This is not how terms get repaired - the model
+# does that - it is the last safety net for words already seen slipping
+# through, matched as whole words only so real Arabic is never touched.
+HINTS: dict[str, str] = {
+    "التست": "test", "تست": "test", "تست،": "test,",
+    "انفلاماتوري": "inflammatory", "إنفلاماتوري": "inflammatory",
+    "الانفلاماتوري": "inflammatory", "الإنفلاماتوري": "inflammatory",
+    "انفلاماتورى": "inflammatory", "إنفلاماتورى": "inflammatory",
+    "ستاندنج": "standing", "الستاندنج": "standing",
+    "ستاندينج": "standing", "الستاندينج": "standing",
+    "ستانس": "stance", "الستانس": "stance",
+    "انالجيسيا": "analgesia", "الانالجيسيا": "analgesia",
+    "انالجيسك": "analgesic", "الانالجيسك": "analgesic",
+    "إليوفيمورال": "iliofemoral", "اليوفيمورال": "iliofemoral",
+    "الايليوفيمورال": "iliofemoral", "إليوفيومورال": "iliofemoral",
+    "ثيرابي": "therapy", "الثيرابي": "therapy", "ثيرابى": "therapy",
+    "تنشن": "tension", "التنشن": "tension",
+    "راتشيت": "ratchet", "الراتشيت": "ratchet",
+    "ستريتش": "stretch", "الستريتش": "stretch",
+    "ليمفيديما": "lymphedema", "الليمفيديما": "lymphedema",
+    "تاليبس": "talipes", "كونتس": "counts",
+    "بيتنسي": "bitency", "البيتنسي": "bitency",
+    "وانس": "once", "ونس": "once",
+    "راتشيت،": "ratchet,", "التست،": "test,",
+    "والتست": "و test", "وتست": "و test",
+    "الفينس": "fence", "فينس": "fence",
+    "وإنتنس": "و intense", "إنتنس": "intense",
+    "ثيرابي؟": "therapy?", "انفلاماتوري؟": "inflammatory?",
+    "إنفلاماتوري؟": "inflammatory?", "ستاندنج؟": "standing?",
+}
+
+
+def hints_pass(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Replace the confirmed fragments, whole word only."""
+    applied: list[tuple[str, str]] = []
+    for fragment in sorted(HINTS, key=len, reverse=True):
+        pattern = r"(?<![\u0600-\u06ff])" + re.escape(fragment) + r"(?![\u0600-\u06ff])"
+        if re.search(pattern, text):
+            text = re.sub(pattern, HINTS[fragment], text)
+            applied.append((fragment, HINTS[fragment]))
+    return text, applied
+
+
 def repair(text: str, cfg, client=None,
            known: list[str] | None = None) -> tuple[str, list[tuple[str, str]]]:
     """Sentence-level pass with the strong model, then a verification retry."""
@@ -277,7 +321,10 @@ def repair(text: str, cfg, client=None,
         if applied2:
             out, applied = out2, applied + applied2
 
-    # Last, deterministic sweep for single words that cannot be anything else.
+    # Last, deterministic sweeps: single words that cannot be anything else,
+    # then the confirmed fragments seen slipping through on real lectures.
     out, auto = auto_fix(out, known or [])
     applied += auto
+    out, hinted = hints_pass(out)
+    applied += hinted
     return out, applied
