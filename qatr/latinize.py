@@ -175,7 +175,8 @@ def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str,
                 best_score = score
             elif score > second:
                 second = score
-        if best and best_score >= threshold and best_score - second >= 0.08:
+        clear = best_score - second >= 0.05
+        if best and (best_score >= 0.95 or (best_score >= threshold and clear)):
             text = text.replace(word, best)
             applied.append((word, best))
     return text, applied
