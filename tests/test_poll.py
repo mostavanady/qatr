@@ -6,6 +6,7 @@ next run does not repeat any of it.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -113,6 +114,7 @@ def main() -> int:
         cfg = Config(bot_token="x", work_dir=tmp / "work", chunk_seconds=120)
         (tmp / "work").mkdir(exist_ok=True)
 
+        os.environ["QATR_ALLOW_POLL"] = "1"   # polling must ask before clearing a webhook
         result = poll_module.poll_once(cfg, state, max_jobs=1)
         check("start was answered", any("قَطْر" in m for m in fake.sent), str(fake.sent[:1]))
         check("recording was queued and acknowledged",
