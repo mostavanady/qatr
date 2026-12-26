@@ -117,18 +117,38 @@ def write_docx(path: Path, meta: DocMeta, text: str) -> Path:
     return path
 
 
-def _highlight(text: str) -> str:
+def _rgb(hex_color: str) -> tuple[int, int, int]:
+    value = hex_color.lstrip("#")
+    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def _rgba(hex_color: str, alpha: float) -> str:
+    r, g, b = _rgb(hex_color)
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def _shade(hex_color: str, factor: float = 0.62) -> str:
+    r, g, b = _rgb(hex_color)
+    return "#%02x%02x%02x" % (int(r * factor), int(g * factor), int(b * factor))
+
+
+def _highlight(text: str, color: str = "#c9752a") -> str:
     """Escape, then isolate every Latin run so it keeps its own order inside RTL text.
 
     <bdi> gives each English term its own bidirectional context, which stops
     "impingement syndrome والـ rotator cuff" from coming out reversed.
     """
     escaped = html.escape(text)
+    style = f' style="background:{_rgba(color, 0.16)};color:{_shade(color)}"'
 
     def wrap(match: "re.Match[str]") -> str:
         run = match.group(1).rstrip(" ")
         tail = match.group(1)[len(run):]
-        return f'<bdi class="term">{run}</bdi>{tail}'
+        # A whole English phrase is not "the term": highlight the short ones,
+        # and let the long ones wrap like normal text instead of jumping lines.
+        if len(run.split()) > 2:
+            return f'<bdi class="ltr">{run}</bdi>{tail}'
+        return f'<bdi class="term"{style}>{run}</bdi>{tail}'
 
     return LATIN_RUN.sub(wrap, escaped)
 
@@ -148,15 +168,20 @@ def write_pdf(path: Path, meta: DocMeta, sections: list[tuple[float | None, str]
     body_font = ("'CairoLocal'," + FONT_BODY) if font_rule else FONT_BODY
     head_font = ("'CairoLocal'," + FONT_HEAD) if font_rule else FONT_HEAD
 
+    palette = ["#c9752a", "#0f766e", "#4f46e5", "#b45309", "#9d174d", "#3f6212"]
     blocks: list[str] = []
     for index, (marker, text) in enumerate(sections, start=1):
-        right = f'<span class="num">{_ar_num(index)}</span><span class="sec-label">المقطع</span>'
-        left = (f'<span class="clock"><span class="ltr">{_clock(marker)}</span></span>'
-                if marker is not None else "")
-        head = ('<table class="sec"><tr><td class="sec-r">' + right +
-                '</td><td class="sec-l">' + left + "</td></tr></table>")
-        body = "".join(f"<p>{_highlight(para)}</p>" for para in paragraphs(text))
-        blocks.append(f"<section>{head}{body}</section>")
+        color = palette[(index - 1) % len(palette)]
+        clock = (f'<span class="secc"><span class="ltr">{_clock(marker)}</span></span>'
+                 if marker is not None else "")
+        head = (f'<div class="sechead" style="background:{color}">'
+                f'<span class="secnum">{_ar_num(index)}</span>'
+                f'<span class="seclabel">المقطع {_ar_num(index)}</span>{clock}</div>')
+        body = "".join(f"<p>{_highlight(para, color)}</p>" for para in paragraphs(text))
+        panel = (f"background:{_rgba(color, 0.07)};border:1px solid {_rgba(color, 0.22)};"
+                 f"border-top:0;border-right:4px solid {color};"
+                 "border-radius:0 0 12px 12px;padding:12px 16px 4px 16px;margin-bottom:18px")
+        blocks.append(f'<section style="{panel}">{head}{body}</section>')
 
     chips = "".join(
         f'<span class="chip">{html.escape(str(value))}</span>'
@@ -191,17 +216,14 @@ h1 {{ font-family: {head_font}; font-size: 20pt; line-height: 1.35; margin: 0 0 
 .tchip {{ display: inline-block; background: #fff; border: 1px solid #e8cba6; color: #7a3c12;
   border-radius: 14px; padding: 2px 9px; margin: 0 0 5px 5px; font-size: 8.5pt; }}
 section {{ margin-bottom: 14px; }}
-.sec {{ width: 100%; border-collapse: collapse; margin: 22px 0 10px 0; }}
-.sec td {{ padding: 0; vertical-align: middle; }}
-.sec-r {{ border-right: 3px solid #d9791f; padding-right: 10px; text-align: right; }}
-.sec-l {{ text-align: left; }}
-.num {{ display: inline-block; background: #d9791f; color: #fff; border-radius: 8px;
-  padding: 1px 9px; font-family: {head_font}; font-size: 9pt; margin-left: 7px; }}
-.sec-label {{ font-family: {head_font}; font-size: 10pt; color: #7a3c12; }}
-.clock {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: #9aa5b1;
-  background: #f4f6f8; border-radius: 12px; padding: 1px 9px; }}
+.sechead {{ display: block; break-after: avoid; margin: 0 -16px 10px -16px; padding: 7px 16px 7px 16px;
+  border-radius: 0 12px 0 0; color: #fff; overflow: hidden; }}
+.secnum {{ display: inline-block; background: rgba(255,255,255,.22); color: #fff; border-radius: 8px;
+  padding: 1px 9px; font-family: {head_font}; font-size: 9pt; margin-left: 7px; font-weight: 700; }}
+.seclabel {{ font-family: {head_font}; font-size: 10pt; color: #fff; }}
+.secc {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: rgba(255,255,255,.85); }}
 p {{ margin: 0 0 9px 0; text-align: right; }}
-.term {{ background: #fff1dc; color: #8a4b00; font-weight: 600; padding: 0 3px; border-radius: 4px;
+.term {{ font-weight: 600; padding: 0 3px; border-radius: 4px;
   unicode-bidi: isolate; white-space: nowrap; }}
 .ltr {{ unicode-bidi: isolate; }}
 </style></head><body>
