@@ -69,7 +69,7 @@ jobs:
                     f"calls {stats['calls']}, clean_latin {stats.get('clean_latin','-')}, "
                     f"sentences {stats.get('clean_sentences','-')}")
               print("  sample:", out[:300].replace("\n", " "))
-              if model == "gemini-3.5-flash-lite":
+              if model == "gemini-2.5-flash":
                   requests.put(f"{base}/values/debug:stage2_out",
                                headers={"Authorization": f"Bearer {tok}"},
                                data=json.dumps({"text": out, "seconds": raw.get("seconds")}),
