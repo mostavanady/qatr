@@ -12,6 +12,7 @@ of a database.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 from .config import BOT_API_DOWNLOAD_LIMIT_MB, Config
@@ -162,10 +163,13 @@ def poll_once(cfg: Config, state_path: Path | str, max_jobs: int = 1,
     store = JsonStore(state_path)
     tg = Telegram(cfg.bot_token)
 
-    try:
-        tg.delete_webhook()          # getUpdates and a webhook cannot coexist
-    except TelegramError:
-        pass
+    # getUpdates and a webhook cannot coexist, but deleting a live webhook here
+    # would take the bot's front door down; only do it when polling is the plan.
+    if os.environ.get("QATR_ALLOW_POLL") == "1":
+        try:
+            tg.delete_webhook()
+        except TelegramError:
+            pass
 
     updates = tg.get_updates(offset=store.state["offset"] or None, timeout=0)
     batch = updates[:fetch_limit]
