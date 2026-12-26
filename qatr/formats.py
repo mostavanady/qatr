@@ -132,23 +132,35 @@ def _shade(hex_color: str, factor: float = 0.62) -> str:
     return "#%02x%02x%02x" % (int(r * factor), int(g * factor), int(b * factor))
 
 
-def _highlight(text: str, color: str = "#c9752a") -> str:
+def _highlight(text: str, color: str = "#c9752a", seen: set[str] | None = None) -> str:
     """Escape, then isolate every Latin run so it keeps its own order inside RTL text.
 
     <bdi> gives each English term its own bidirectional context, which stops
     "impingement syndrome والـ rotator cuff" from coming out reversed.
+
+    Only the first time a term appears in a section is marked strongly; after
+    that it is plain text, so the eye lands on the new term instead of on a
+    page where every English word is coloured.
     """
     escaped = html.escape(text)
-    style = f' style="background:{_rgba(color, 0.16)};color:{_shade(color)}"'
+    seen = seen if seen is not None else set()
+    strong = f' style="background:{_rgba(color, 0.16)};color:{_shade(color)}"'
 
     def wrap(match: "re.Match[str]") -> str:
         run = match.group(1).rstrip(" ")
         tail = match.group(1)[len(run):]
-        # A whole English phrase is not "the term": highlight the short ones,
-        # and let the long ones wrap like normal text instead of jumping lines.
+        key = run.lower()
+        # Inside an isolate WeasyPrint will break a Latin run anywhere rather
+        # than at its spaces ("insufficienc|cy"), so multi-word runs get a
+        # zero-width space after each word: they may break between words only.
+        body = run.replace(" ", " \u200b") if " " in run else run
+        # A whole English phrase is not "the term": let it wrap like normal text.
         if len(run.split()) > 2:
-            return f'<bdi class="ltr">{run}</bdi>{tail}'
-        return f'<bdi class="term"{style}>{run}</bdi>{tail}'
+            return f'<bdi class="ltr">{body}</bdi>{tail}'
+        if key in seen:
+            return f'<bdi class="ltr">{body}</bdi>{tail}'
+        seen.add(key)
+        return f'<bdi class="term"{strong}>{body}</bdi>{tail}'
 
     return LATIN_RUN.sub(wrap, escaped)
 
@@ -177,7 +189,8 @@ def write_pdf(path: Path, meta: DocMeta, sections: list[tuple[float | None, str]
         head = (f'<div class="sechead" style="background:{color}">'
                 f'<span class="secnum">{_ar_num(index)}</span>'
                 f'<span class="seclabel">المقطع {_ar_num(index)}</span>{clock}</div>')
-        body = "".join(f"<p>{_highlight(para, color)}</p>" for para in paragraphs(text))
+        seen: set[str] = set()
+        body = "".join(f"<p>{_highlight(para, color, seen)}</p>" for para in paragraphs(text))
         panel = (f"background:{_rgba(color, 0.07)};border:1px solid {_rgba(color, 0.22)};"
                  f"border-top:0;border-right:4px solid {color};"
                  "border-radius:0 0 12px 12px;padding:12px 16px 4px 16px;margin-bottom:18px")
@@ -223,8 +236,8 @@ section {{ margin-bottom: 14px; }}
 .seclabel {{ font-family: {head_font}; font-size: 10pt; color: #fff; }}
 .secc {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: rgba(255,255,255,.85); }}
 p {{ margin: 0 0 9px 0; text-align: right; }}
-.term {{ font-weight: 600; padding: 0 3px; border-radius: 4px;
-  unicode-bidi: isolate; white-space: nowrap; }}
+.term {{ font-weight: 600; padding: 0 2px; border-radius: 4px; unicode-bidi: isolate;
+  white-space: nowrap; }}
 .ltr {{ unicode-bidi: isolate; }}
 </style></head><body>
 <div class="cover"><div class="kicker">تفريغ محاضرة · قَطْر</div>
