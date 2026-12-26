@@ -199,7 +199,11 @@ class GeminiEngine:
         self.limiter.reserve(estimate)
         uploaded = self._upload(path)
         try:
-            config = _transcription_config(types, terms)
+            # a general model takes the instruction; the dedicated transcription
+            # model only takes its own audio_transcription_config
+            general = not self.model.startswith("gemini-transcribe")
+            config = (types.GenerateContentConfig(max_output_tokens=65536) if general
+                      else _transcription_config(types, terms))
             try:
                 # an instruction alongside the audio: the model writes the lecture
                 # as readable text with the English in Latin letters from the start
