@@ -23,23 +23,34 @@ _DIACRITICS = dict.fromkeys(
     map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None
 )
 
-PROMPT = """You repair Arabic transcripts of medical lectures.
+PROMPT = """You repair Arabic transcripts of medical and physiotherapy lectures.
 
-Find every scientific, medical or anatomical term the lecturer said in English that the
-transcript got wrong, in either of two ways:
-1. written with ARABIC letters as a phonetic rendering, for example "الامبينجمنت سندروم";
-2. written in Latin letters but misspelled or garbled, for example "rotater cuff".
+Read the WHOLE transcript and find every term the lecturer said in English that came out wrong:
+1. written with ARABIC letters as a phonetic rendering: "الامبينجمنت سندروم" = impingement syndrome,
+   "روتيتور كاف" = rotator cuff, "فروزن شولدر" = frozen shoulder, "تندينوباثي" = tendinopathy;
+2. written in Latin letters but misspelled: "rotater cuff", "impengment", "supraspinatis".
+
+Work sentence by sentence: the words around a garbled fragment tell you which English term was meant.
+Be exhaustive - a term left in Arabic letters is a failure. Include anatomy, physiology, pathology,
+tests, exercises, equipment, drugs and named signs.
 
 Rules:
-- Copy the fragment EXACTLY as it appears in the text, including any attached Arabic prefix.
-- Give the standard English spelling of that term.
+- Copy the fragment EXACTLY as it appears, including any attached Arabic prefix (والـ, بالـ, للـ).
+- Give the standard English spelling.
 - Never touch ordinary Arabic words, even medical ones the lecturer said in Arabic.
-- Never rephrase, translate, summarise or reorder anything. Only these fragments change.
-- Skip anything you are not sure about.
+- Never rephrase, translate, summarise or reorder anything.
 
 Reply with JSON only, no prose:
-{"terms": [{"ar": "<arabic fragment>", "en": "<english term>"}]}
-If there is nothing to repair, reply {"terms": []}."""
+{"terms": [{"ar": "<fragment>", "en": "<english term>"}]}
+If there is nothing to repair: {"terms": []}."""
+
+RETRY_PROMPT = """These Arabic fragments in a medical lecture transcript are probably English terms
+written in Arabic letters. Give the English term for each one you are sure about.
+
+Fragments: {fragments}
+
+Reply with JSON only: {"terms": [{"ar": "<fragment exactly as given>", "en": "<english term>"}]}
+Skip any fragment you are not sure about."""
 
 
 def phonetic(arabic: str) -> str:
@@ -103,22 +114,57 @@ def apply(text: str, pairs: list[tuple[str, str]],
     return text, applied
 
 
+def _ask(client, model: str, contents: list) -> str:
+    response = client.models.generate_content(model=model, contents=contents)
+    return getattr(response, "text", "") or ""
+
+
+def leftovers(text: str, known: list[str] | None) -> list[str]:
+    """Arabic-script words that still sound like a known English term."""
+    terms = known or []
+    found: list[str] = []
+    for word in re.findall(r"[\u0600-\u06ff]{4,}", text):
+        if any(similar(word, term) for term in terms) and word not in found:
+            found.append(word)
+    return found
+
+
 def repair(text: str, cfg, client=None,
            known: list[str] | None = None) -> tuple[str, list[tuple[str, str]]]:
-    """Ask the small text model to spot Arabic-script terms, then fix them locally."""
+    """Sentence-level pass with the strong model, then a verification retry."""
     if not text.strip():
         return text, []
-    try:
-        if client is None:
+    if client is None:
+        try:
             from google import genai
 
             client = genai.Client(api_key=cfg.gemini_api_key,
                                   http_options={"api_version": "v1beta"})
-        response = client.models.generate_content(
-            model=cfg.summary_model,
-            contents=[PROMPT, text[:12000]],
-        )
-        raw = getattr(response, "text", "") or ""
-    except Exception:                     # a failed repair must never cost the lecture
-        return text, []
-    return apply(text, parse_terms(raw), known)
+        except Exception:
+            return text, []
+
+    models = [getattr(cfg, "repair_model", "") or "", cfg.summary_model]
+    pairs: list[tuple[str, str]] = []
+    for model in [m for m in models if m]:
+        try:
+            pairs = parse_terms(_ask(client, model, [PROMPT, text[:12000]]))
+        except Exception:                 # quota or a bad model: try the next one
+            continue
+        if pairs:
+            break
+
+    out, applied = apply(text, pairs, known)
+
+    # Verification: anything still in Arabic letters that sounds like a known term
+    # gets one more targeted attempt with a different model.
+    remaining = leftovers(out, known)
+    if remaining:
+        try:
+            raw = _ask(client, cfg.summary_model,
+                       [RETRY_PROMPT.format(fragments="\n".join(remaining[:40]))])
+            out2, applied2 = apply(out, parse_terms(raw), known)
+            if applied2:
+                out, applied = out2, applied + applied2
+        except Exception:
+            pass
+    return out, applied
