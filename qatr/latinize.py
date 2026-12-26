@@ -393,9 +393,29 @@ def lecture_glossary(text: str, client, models: list[str]) -> list[tuple[str, st
     return _merge(found)
 
 
+def _ask_with_fallback(cfg, client, models, prompt: str, text: str) -> tuple[list[tuple[str, str]], str]:
+    """Two tries on Gemini, then the free Cloudflare model for that window only."""
+    for attempt in range(2):
+        for model in models:
+            try:
+                return parse_terms(_ask(client, model, [prompt, text])), "gemini"
+            except Exception as exc:      # noqa: BLE001 - quota or a bad model
+                if not _looks_like_quota(str(exc)) and attempt == 1:
+                    break
+                continue
+    return _cloudflare_ask(cfg, prompt, text), "cf"
+
+
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """Three passes over a whole lecture: glossary, repair, verification."""
+    """Two model passes over the whole lecture plus a programmatic verification.
+
+    pass 1  glossary of this lecture        (one call per ~7k characters)
+    pass 2  the repair, glossary in hand    (one call per ~6k characters)
+    pass 3  verification without a model: every Arabic form from the glossary
+            must be gone, the word count must not move more than 3%, and only a
+            leftover term costs one more targeted call.
+    """
     if not text.strip():
         return text, [], {}
     if client is None:
@@ -407,40 +427,43 @@ def repair_lecture(text: str, cfg, client=None,
         except Exception:
             return text, [], {}
 
-    models = [m for m in (getattr(cfg, "repair_model", "") or "", cfg.summary_model) if m]
+    provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
+    model = getattr(cfg, "stage2_model", "") or getattr(cfg, "repair_model", "")
+    models = [m for m in (model, cfg.summary_model) if m]
+    calls = {"gemini": 0, "cf": 0}
 
-    # pass 1 - the glossary of this lecture only
-    glossary = lecture_glossary(text, client, models)
-    out, applied = apply(text, glossary, known)
-    log.info("pass 1: %s terms in the lecture glossary, %s applied", len(glossary), len(applied))
+    def ask(prompt: str, body: str) -> list[tuple[str, str]]:
+        if provider == "cf":
+            pairs = _cloudflare_ask(cfg, prompt, body)
+            calls["cf"] += 1
+            return pairs
+        pairs, used = _ask_with_fallback(cfg, client, models, prompt, body)
+        calls[used] += 1
+        return pairs
 
-    # pass 2 - paragraph by paragraph, with the glossary in hand
-    glossary_text = "\n".join(f"- {ar} = {en}" for ar, en in glossary[:200]) or "(empty)"
-    for window in windows(out, 7000):
-        pairs = _ask_json(client, models, [REPAIR_PROMPT.format(glossary=glossary_text), window])
-        if pairs:
-            out, more = apply(out, pairs, known)
-            applied.extend(more)
+    glossary: list[tuple[str, str]] = []
+    for window in windows(text, 7000):
+        glossary.extend(ask(GLOSSARY_PROMPT, window))
+    glossary = _merge(glossary)
 
-    # pass 3 - verification: real Arabic words must not have been converted,
-    # and nothing that sounds like a term may be left in Arabic letters
+    glossary_text = "\n".join(f"- {ar} = {en}" for ar, en in glossary[:300]) or "(empty)"
+    pairs_all: list[tuple[str, str]] = []
+    for window in windows(text, 6000):
+        pairs_all.extend(ask(REPAIR_PROMPT.format(glossary=glossary_text), window))
+    out, applied = apply(text, _merge(pairs_all), known)
+
     before_words = len(text.split())
-    after_words = len(out.split())
-    drift = abs(after_words - before_words) / max(before_words, 1)
-    remaining = candidates(out, known)[:120]
-    for start in range(0, len(remaining), 40):
-        batch = remaining[start:start + 40]
-        if not batch:
-            break
-        pairs = _ask_json(client, models,
-                          [RETRY_PROMPT.format(fragments=_contexts(out, batch))])
-        if pairs:
-            out, more = apply(out, pairs, known)
-            applied.extend(more)
+    still_there = [ar for ar, _en in glossary if re.search(
+        r"(?<![\u0600-\u06ff])" + re.escape(ar) + r"(?![\u0600-\u06ff])", out)]
+    if still_there:
+        extra = ask(RETRY_PROMPT.format(fragments=_contexts(out, still_there[:40])), "")
+        out, more = apply(out, extra, known)
+        applied.extend(more)
 
     out, hinted = hints_pass(out)
     applied.extend(hinted)
 
+    drift = abs(len(out.split()) - before_words) / max(before_words, 1)
     stats = {
         "glossary": len(glossary),
         "fixes": len(applied),
@@ -448,8 +471,11 @@ def repair_lecture(text: str, cfg, client=None,
         "words_after": len(out.split()),
         "drift": round(drift, 4),
         "left": len(leftovers(out, known or [])),
+        "calls_gemini": calls["gemini"],
+        "calls_cf": calls["cf"],
+        "calls": calls["gemini"] + calls["cf"],
     }
     if drift > 0.03:
-        log.warning("pass 3: word count moved %.1f%% (%s -> %s) - check the text",
+        log.warning("verification: word count moved %.1f%% (%s -> %s)",
                     drift * 100, before_words, len(out.split()))
     return out, applied, stats
