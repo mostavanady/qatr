@@ -22,6 +22,15 @@ Answer with JSON only, no prose:
 {"terms": [{"ar": "<the fragment exactly as it appears in the text>", "en": "<the english term>"}]}
 Ordinary Arabic words must not appear in the list. If there is nothing to fix: {"terms": []}."""
 
+SPELL_PROMPT = """You are correcting the spelling of Latin-script medical words in a transcript.
+You get the list of Latin words that appear in it. Return the ones that are misspelled, with the
+correct spelling. Only words written in Latin letters; never touch an Arabic word; never invent a
+word that is not in the list.
+
+Answer with JSON only:
+{"fixes": [{"wrong": "<the word as written>", "right": "<the correct spelling>"}]}
+If every word is correct: {"fixes": []}."""
+
 LATIN = re.compile(r"[A-Za-z][A-Za-z'\-]+")
 ARABIC_WORD = re.compile(r"^[\u0600-\u06ff][\u0600-\u06ff\s\-]*$")
 
@@ -63,6 +72,49 @@ def apply(text: str, pairs: list[tuple[str, str]]) -> tuple[str, list[tuple[str,
         if re.search(pattern, text):
             text = re.sub(pattern, en, text)
             applied.append((ar, en))
+    return text, applied
+
+
+def latin_words(text: str, limit: int = 400) -> list[str]:
+    """The distinct Latin words in the transcript, longest first."""
+    words = {w.strip("،.,!?؟;:()") for w in LATIN.findall(text)}
+    return sorted((w for w in words if len(w) > 3), key=len, reverse=True)[:limit]
+
+
+def fix_spelling(text: str, cfg, client=None) -> tuple[str, list[tuple[str, str]]]:
+    """One small call corrects the Latin words only; the code swaps them literally."""
+    words = latin_words(text)
+    if not words:
+        return text, []
+    if client is None:
+        from google import genai
+
+        client = genai.Client(api_key=cfg.gemini_api_key,
+                              http_options={"api_version": "v1beta"})
+    fixes: list[tuple[str, str]] = []
+    for model in [m for m in (getattr(cfg, "repair_model", ""), getattr(cfg, "summary_model", "")) if m]:
+        try:
+            response = client.models.generate_content(
+                model=model, contents=[SPELL_PROMPT, ", ".join(words)])
+            raw = getattr(response, "text", "") or ""
+            start, end = raw.find("{"), raw.rfind("}")
+            if start < 0 or end <= start:
+                continue
+            data = json.loads(raw[start:end + 1])
+            for item in data.get("fixes") or []:
+                wrong = str(item.get("wrong") or "").strip()
+                right = str(item.get("right") or "").strip()
+                if wrong and right and wrong in words and right.isascii():
+                    fixes.append((wrong, right))
+            break
+        except Exception as exc:         # noqa: BLE001 - a busy model leaves the text alone
+            log.warning("spelling pass with %s failed: %s", model, str(exc)[:120])
+    applied: list[tuple[str, str]] = []
+    for wrong, right in fixes:
+        pattern = r"(?<![A-Za-z])" + re.escape(wrong) + r"(?![A-Za-z])"
+        if re.search(pattern, text):
+            text = re.sub(pattern, right, text)
+            applied.append((wrong, right))
     return text, applied
 
 
