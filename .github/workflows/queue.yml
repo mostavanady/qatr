@@ -1,0 +1,67 @@
+name: queue
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: list | requeue | clear-active
+        required: true
+        default: list
+      job_id:
+        description: job id for requeue
+        required: false
+        default: ""
+      chat_id:
+        description: chat id for clear-active
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: pip
+        run: python -m pip install --quiet requests
+      - name: queue
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          ACTION: ${{ inputs.action }}
+          JOB_ID: ${{ inputs.job_id }}
+          CHAT_ID: ${{ inputs.chat_id }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from qatr.kvstore import KVStore, STATUSES
+          s = KVStore(os.environ["CF_ACCOUNT_ID"], os.environ["KV_NAMESPACE_ID"], os.environ["CF_API_TOKEN"])
+          action = os.environ.get("ACTION", "list")
+          if action == "list":
+              for prefix in [f"job:{st}:" for st in STATUSES] + ["active:", "user:", "usage:"]:
+                  for key in s._keys(prefix):
+                      print(prefix, key)
+                      if prefix.startswith("job:"):
+                          print("   ", json.dumps(s._get(key), ensure_ascii=False))
+          elif action == "requeue":
+              jid = os.environ["JOB_ID"]
+              for prefix in [f"job:{st}:" for st in STATUSES]:
+                  for key in s._keys(prefix):
+                      if key.endswith(":" + jid):
+                          job = s._get(key) or {}
+                          s._delete(key)
+                          job["status"] = "pending"
+                          s._put(f"job:pending:{job.get('created_at')}:{jid}", job)
+                          print("requeued", json.dumps(job, ensure_ascii=False))
+          elif action == "clear-active":
+              cid = os.environ["CHAT_ID"]
+              s._delete(f"active:{cid}")
+              print("cleared active", cid)
+          print("counts", json.dumps(s.counts(), ensure_ascii=False))
+          PY
