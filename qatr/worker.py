@@ -16,6 +16,7 @@ import logging
 import shutil
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -37,49 +38,69 @@ MESSAGES = {
             "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
 }
 
-WORDS_PER_MINUTE = 60          # a lecture never speaks slower than this
-MOST_WORDS_PER_MINUTE = 220    # ... and never faster: above this the answer ran away
-WHOLE_MIN, WHOLE_MAX = 40, 220  # the whole transcript against the running time
-
-
-def _engine_for(cfg: Config):
-    """The transcription engine this deployment uses."""
-    if cfg.engine == "groq":
-        return engines.GroqEngine(cfg, cfg.groq_api_key)
-    return engines.GeminiEngine(cfg, cfg.gemini_api_key)
-
-
-def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
-    """Download the recording Telegram is holding for this job."""
-    file_path, _size = tg.get_file(job["file_id"])
-    return tg.download(file_path, dest)
+FLOOR = 40                 # below this a piece carries no usable speech
+TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
+CEILING = 220              # above this the answer ran away
+ATTEMPTS = 4               # tries per piece before it is split
+SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
 def _rate(text: str, seconds: float) -> float:
+    """Words per minute of speech."""
     return len(text.split()) / max(seconds / 60, 0.1)
 
 
-def _believable(text: str, seconds: float) -> bool:
-    """A real lecture sits between the two bounds; outside them the answer is broken."""
-    return WORDS_PER_MINUTE <= _rate(text, seconds) <= MOST_WORDS_PER_MINUTE
+def _distance(rate: float) -> float:
+    """How far a rate sits from the natural band; 0 inside it."""
+    if TARGET_MIN <= rate <= TARGET_MAX:
+        return 0.0
+    return min(abs(rate - TARGET_MIN), abs(rate - TARGET_MAX))
 
 
-def _read_piece(cfg: Config, engine, chunk: Path, seconds: float, tag: str) -> str:
-    """Transcribe one piece; a thin or runaway answer is asked again with the same engine."""
-    raw = engine.transcribe(chunk, seconds, [])
-    if _believable(raw, seconds):
-        return raw
+def _best(texts: list[str], seconds: float) -> str:
+    """The attempt closest to the natural band, preferring the fullest answer."""
+    if not texts:
+        return ""
+    return min(texts, key=lambda t: (_distance(_rate(t, seconds)), -len(t.split())))
 
-    log.info("piece %s came back at %.0f words per minute (%d words in %.1f min) - asking again",
-             tag, _rate(raw, seconds), len(raw.split()), seconds / 60)
-    second_try = engine.transcribe(chunk, seconds, [])
-    if _believable(second_try, seconds):
-        return second_try
-    if abs(_rate(second_try, seconds) - 110) < abs(_rate(raw, seconds) - 110):
-        raw = second_try
 
-    log.info("piece %s is still off after two tries - it stays a gap", tag)
-    return raw
+def _attempt(engine, chunk: Path, seconds: float) -> str:
+    """One transcription attempt; a failure is an empty answer, never an exception."""
+    try:
+        return engine.transcribe(chunk, seconds, [])
+    except Exception:                    # noqa: BLE001 - one failed try is not a lost piece
+        log.exception("an attempt failed on %s", chunk.name)
+        return ""
+
+
+def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
+               work: Path, tag: str, depth: int = 0) -> str:
+    """Transcribe a span with several parallel tries, splitting it when every try is off."""
+    chunk = work / f"span_{tag}.mp3"
+    extract_chunk(source, start, length, chunk)
+    try:
+        with ThreadPoolExecutor(max_workers=min(ATTEMPTS, 3)) as pool:
+            texts = list(pool.map(lambda _i: _attempt(engine, chunk, length), range(ATTEMPTS)))
+        answer = _best(texts, length)
+        rate = _rate(answer, length)
+        log.info("span %s: %.1f min, best %s words (%.0f per minute) out of %s tries",
+                 tag, length / 60, len(answer.split()), rate,
+                 [round(_rate(t, length)) for t in texts])
+        if rate >= FLOOR:
+            return answer
+        if depth >= 2 or length <= SPLIT_AT:
+            log.warning("span %s stays unusable after %d tries and %d splits", tag, ATTEMPTS, depth)
+            return answer
+        parts = 2 if depth == 0 else 3          # 4.5 minutes, then 3
+        size = length / parts
+        log.info("span %s: splitting into %d and reading each on its own", tag, parts)
+        pieces = [_read_span(cfg, engine, chunk, index * size,
+                             size if index < parts - 1 else length - index * size,
+                             work, f"{tag}{'abcdef'[index]}", depth + 1)
+                  for index in range(parts)]
+        return " ".join(pieces)
+    finally:
+        chunk.unlink(missing_ok=True)
 
 
 def _transcribe(cfg: Config, engine, source: Path, work: Path,
@@ -88,15 +109,8 @@ def _transcribe(cfg: Config, engine, source: Path, work: Path,
     texts: list[str] = []
     gaps: list[tuple[float, float]] = []
     for index, (start, length) in enumerate(pieces, start=1):
-        chunk = work / f"piece_{index:02d}.mp3"
-        extract_chunk(source, start, length, chunk)
-        try:
-            raw = _read_piece(cfg, engine, chunk, length, f"{index:02d}")
-        finally:
-            chunk.unlink(missing_ok=True)
-        log.info("piece %d/%d: %.1f min, %s words (%.0f per minute)",
-                 index, len(pieces), length / 60, len(raw.split()), _rate(raw, length))
-        if not _believable(raw, length):
+        raw = _read_span(cfg, engine, source, start, length, work, f"{index:02d}")
+        if _rate(raw, length) < FLOOR:
             gaps.append((start, start + length))
         texts.append(raw)
     return dedupe_join(texts), gaps
@@ -156,7 +170,7 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return stop("empty transcript", MESSAGES["unclear"])
 
         per_minute = len(text.split()) / max(duration / 60, 0.1)
-        if not WHOLE_MIN <= per_minute <= WHOLE_MAX:
+        if not FLOOR <= per_minute <= CEILING:
             return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
         log.info("transcript: %s words, %.0f per minute", len(text.split()), per_minute)
