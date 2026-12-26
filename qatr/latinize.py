@@ -1,13 +1,5 @@
 """Put English scientific terms back into Latin letters.
 
-log = logging.getLogger(__name__)
-
-
-def _looks_like_quota(message: str) -> bool:
-    low = (message or "").lower()
-    return any(word in low for word in ("429", "resource_exhausted", "quota",
-                                        "rate limit", "too many requests"))
-
 The transcriber has no developer-instruction channel, so it sometimes writes a
 term the lecturer said in English with Arabic letters ("الامبينجمنت سندروم").
 This module asks a small text model to *find* such fragments, then applies the
@@ -20,6 +12,14 @@ import difflib
 import logging
 import json
 import re
+
+log = logging.getLogger(__name__)
+
+
+def _looks_like_quota(message: str) -> bool:
+    low = (message or "").lower()
+    return any(word in low for word in ("429", "resource_exhausted", "quota",
+                                        "rate limit", "too many requests"))
 
 _LETTERS = {
     "ا": "a", "أ": "a", "إ": "a", "آ": "a", "ب": "b", "ت": "t", "ث": "th", "ج": "j",
