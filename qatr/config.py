@@ -47,8 +47,8 @@ class Config:
     cf_account_id: str = ""
     cf_api_token: str = ""
     engine: str = "gemini"                 # gemini | groq | cloudflare | whisper
-    transcribe_model: str = "gemini-transcribe-1"
-    summary_model: str = "gemini-3.5-flash-lite"
+    transcribe_model: str = "gemini-3.1-flash-lite"
+    summary_model: str = "gemini-3.8-flash"
     repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
     stage2_model: str = "gemini-2.5-flash"      # STAGE2_MODEL: it fixes the terms, the lite one does not
     stage2_provider: str = "gemini"             # STAGE2_PROVIDER: gemini | cf
@@ -93,8 +93,8 @@ class Config:
             cf_account_id=_env("CF_ACCOUNT_ID"),
             cf_api_token=_env("CF_API_TOKEN"),
             engine=engine,
-            transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-transcribe-1"),
-            summary_model=_env("SUMMARY_MODEL", "gemini-3.5-flash-lite"),
+            transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-3.1-flash-lite"),
+            summary_model=_env("SUMMARY_MODEL", "gemini-3.8-flash"),
             repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
             stage2_model=_env("STAGE2_MODEL", "gemini-2.5-flash"),
             stage2_provider=(_env("STAGE2_PROVIDER", "gemini") or "gemini").lower(),
