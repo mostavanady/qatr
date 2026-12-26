@@ -86,13 +86,18 @@ jobs:
 
           client = genai.Client(api_key=cfg.gemini_api_key, http_options={"api_version": "v1beta"})
           uploaded = client.files.upload(file=str(chunk), config={"mime_type": "audio/mp3"})
-          t0 = time.time()
-          response = client.models.generate_content(
-              model="gemini-2.5-flash",
-              contents=[uploaded, types.Part(text=TRANSCRIBE_HINT)],
-              config=types.GenerateContentConfig(max_output_tokens=65536),
-          )
-          report("2.5-flash-with-prompt", response.text or "", time.time() - t0)
+          for model in ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite",
+                        "gemini-3-flash", "gemini-flash-latest"):
+              t0 = time.time()
+              try:
+                  response = client.models.generate_content(
+                      model=model,
+                      contents=[uploaded, types.Part(text=TRANSCRIBE_HINT)],
+                      config=types.GenerateContentConfig(max_output_tokens=65536),
+                  )
+                  report(f"{model}-with-prompt", response.text or "", time.time() - t0)
+              except Exception as exc:      # noqa: BLE001 - one dead model must not stop the list
+                  print(f"{model}: FAILED {str(exc)[:140]}", flush=True)
           PY
       - uses: actions/upload-artifact@v4
         with:
