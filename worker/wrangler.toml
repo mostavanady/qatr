@@ -1,0 +1,13 @@
+name = "qatr"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "QATR_KV"
+id = "8860827a1dde447b9c1e81327a067bbe"
+
+[vars]
+CF_ACCOUNT_ID = "bf15c40d6b03bede1aa5e2137133f98a"
+QATR_KV_ID = "8860827a1dde447b9c1e81327a067bbe"
+GH_REPO = "mostavanady/qatr"
