@@ -328,3 +328,125 @@ def repair(text: str, cfg, client=None,
     out, hinted = hints_pass(out)
     applied += hinted
     return out, applied
+
+
+# ---------------------------------------------------------------- three passes
+
+GLOSSARY_PROMPT = """You are reading one part of an Egyptian-Arabic medical lecture transcript.
+
+List every English term in this part that is written in ARABIC letters, or written in Latin
+letters with a mistake. For each one give the Arabic form EXACTLY as it appears in the text
+(with any attached ال or و), and the correct English term.
+
+Only terms that really appear in this part. Do not invent terms and do not list ordinary Arabic
+words. Include anatomy, physiology, pathology, tests, exercises, equipment, devices, drugs,
+scores and named signs.
+
+Reply with JSON only: {"terms": [{"ar": "<as written>", "en": "<english term>"}]}
+If there is nothing: {"terms": []}"""
+
+REPAIR_PROMPT = """You are fixing the English terms in one part of an Egyptian-Arabic medical lecture.
+
+The glossary below was built from this same lecture: each line is an Arabic-written fragment and
+the English term it stands for. Use it, and your own knowledge, to fix every remaining fragment.
+
+Rules, in order of importance:
+1. Do NOT change the Arabic wording. Do not translate, summarise, reorder, shorten or clean up.
+2. Every Arabic fragment that is an English term becomes that term in Latin letters.
+3. Every garbled Latin spelling becomes the correct English spelling.
+4. Keep numbers and punctuation as they are.
+
+Glossary from this lecture:
+{glossary}
+
+Reply with JSON only: {"terms": [{"ar": "<fragment exactly as in the text>", "en": "<english term>"}]}
+If nothing needs fixing: {"terms": []}"""
+
+
+def _merge(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for fragment, english in pairs:
+        if fragment and fragment not in seen:
+            seen.add(fragment)
+            out.append((fragment, english))
+    return out
+
+
+def _ask_json(client, models: list[str], contents: list) -> list[tuple[str, str]]:
+    for model in models:
+        try:
+            return parse_terms(_ask(client, model, contents))
+        except Exception:                 # quota or a bad model: try the next one
+            continue
+    return []
+
+
+def lecture_glossary(text: str, client, models: list[str]) -> list[tuple[str, str]]:
+    """Pass 1: read the whole lecture and list the terms it actually uses."""
+    found: list[tuple[str, str]] = []
+    for window in windows(text, 9000):
+        found.extend(_ask_json(client, models, [GLOSSARY_PROMPT, window]))
+    return _merge(found)
+
+
+def repair_lecture(text: str, cfg, client=None,
+                   known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
+    """Three passes over a whole lecture: glossary, repair, verification."""
+    if not text.strip():
+        return text, [], {}
+    if client is None:
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=cfg.gemini_api_key,
+                                  http_options={"api_version": "v1beta"})
+        except Exception:
+            return text, [], {}
+
+    models = [m for m in (getattr(cfg, "repair_model", "") or "", cfg.summary_model) if m]
+
+    # pass 1 - the glossary of this lecture only
+    glossary = lecture_glossary(text, client, models)
+    out, applied = apply(text, glossary, known)
+    log.info("pass 1: %s terms in the lecture glossary, %s applied", len(glossary), len(applied))
+
+    # pass 2 - paragraph by paragraph, with the glossary in hand
+    glossary_text = "\n".join(f"- {ar} = {en}" for ar, en in glossary[:200]) or "(empty)"
+    for window in windows(out, 7000):
+        pairs = _ask_json(client, models, [REPAIR_PROMPT.format(glossary=glossary_text), window])
+        if pairs:
+            out, more = apply(out, pairs, known)
+            applied.extend(more)
+
+    # pass 3 - verification: real Arabic words must not have been converted,
+    # and nothing that sounds like a term may be left in Arabic letters
+    before_words = len(text.split())
+    after_words = len(out.split())
+    drift = abs(after_words - before_words) / max(before_words, 1)
+    remaining = candidates(out, known)[:120]
+    for start in range(0, len(remaining), 40):
+        batch = remaining[start:start + 40]
+        if not batch:
+            break
+        pairs = _ask_json(client, models,
+                          [RETRY_PROMPT.format(fragments=_contexts(out, batch))])
+        if pairs:
+            out, more = apply(out, pairs, known)
+            applied.extend(more)
+
+    out, hinted = hints_pass(out)
+    applied.extend(hinted)
+
+    stats = {
+        "glossary": len(glossary),
+        "fixes": len(applied),
+        "words_before": before_words,
+        "words_after": len(out.split()),
+        "drift": round(drift, 4),
+        "left": len(leftovers(out, known or [])),
+    }
+    if drift > 0.03:
+        log.warning("pass 3: word count moved %.1f%% (%s -> %s) - check the text",
+                    drift * 100, before_words, len(out.split()))
+    return out, applied, stats
