@@ -21,11 +21,10 @@ const AUDIO_EXT = [".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".oga", ".opus", ".wa
 const LIMIT_MB = 20;          // Telegram cloud API download cap
 const FOLDER_LINK = /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//;
 
-function welcome(name, quip) {
+function welcome(name) {
   const hi = name ? `أهلاً يا ${name} 👋` : "أهلاً 👋";
-  return `${hi}\nأنا قَطْر، بفرّغ تسجيلات محاضراتك وأرجّعلك النص جاهز للمذاكرة.\n\n` +
-    `ابعتلي تسجيل المحاضرة، وبعد ما أوصلك النص هسألك عايزه إزاي.\n\n` +
-    `/status • /cancel\n\n${quip}`;
+  return `${hi} ابعت أو حوّل المحاضرة وأنا أرجّعلك النص جاهز للمذاكرة.\n\n` +
+    `/help للمساعدة • /status حالة طلباتك • /cancel تلغي آخر طلب`;
 }
 
 const HELP_TEXT =
@@ -284,7 +283,7 @@ async function handle(env, message) {
   if (text.startsWith("/start")) {
     const starts = await bumpStarts(env, chatId);
     if (starts <= 1) {
-      await send(env, chatId, welcome(name, FIRST_QUIP));
+      await send(env, chatId, welcome(name));
     } else {
       const pick = REPEAT_QUIPS[(message.message_id || 0) % REPEAT_QUIPS.length];
       await send(env, chatId, `${pick}\n\nابعت تسجيل المحاضرة وأنا أرجّعلك النص وWord وSRT وPDF. /help لو محتاج تفاصيل.`);
