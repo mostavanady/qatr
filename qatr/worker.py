@@ -173,7 +173,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         texts: list[str] = []
         timed: list[tuple[float, float, str]] = []
 
-        def transcribe_piece(start: float, length: float, tag: str, depth: int = 0) -> str:
+        def transcribe_piece(start: float, length: float, tag: str,
+                             depth: int = 0, retried: bool = False) -> str:
             """Transcribe one piece; if it comes back suspiciously thin, split it
             in two and try again. A lecture never speaks slower than ~70 words a
             minute, so anything far under that lost speech somewhere."""
@@ -196,8 +197,13 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             wpm = words / speech_minutes
             log.info("piece %s: %.1f min (%.1f speaking), %s words, %.0f words per speaking minute",
                      tag, minutes, speech_minutes, words, wpm)
+            if wpm < 60 and not retried:
+                # the model sometimes returns almost nothing for a slice it can
+                # read fine a moment later: ask again before restructuring
+                log.info("piece %s came back thin (%.0f wpm) - asking again", tag, wpm)
+                return transcribe_piece(start, length, tag, depth, retried=True)
             if wpm < 60 and (end - begin) > 240 and depth < 2:
-                log.info("piece %s came back thin (%.0f wpm) - splitting it in half", tag, wpm)
+                log.info("piece %s still thin (%.0f wpm) - splitting it in half", tag, wpm)
                 half = (end - begin) / 2
                 left = transcribe_piece(begin, half, f"{tag}a", depth + 1)
                 right = transcribe_piece(begin + half, end - begin - half, f"{tag}b", depth + 1)
