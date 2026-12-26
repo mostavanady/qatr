@@ -17,18 +17,16 @@ import re
 import shutil
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from .audio import (AudioError, detect_silences, extract_chunk, has_audio, is_quiet,
-                    plan_chunks, probe_duration)
+from .audio import AudioError, detect_silences, extract_chunk, has_audio, plan_chunks, probe_duration
 from .config import Config
 from .engines import QuotaError
-from .formats import DocMeta, _clock, write_pdf, write_txt
+from .formats import DocMeta, write_pdf, write_txt
 from .stitch import dedupe_join
 from .telegram import Telegram, TelegramError
-from . import engines, termsfix
+from . import engines
 
 log = logging.getLogger("qatr.worker")
 
@@ -40,13 +38,15 @@ MESSAGES = {
             "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
 }
 
-FLOOR = 40                 # below this a piece carries no usable speech
-WHOLE_MIN, WHOLE_MAX = 90, 140   # the whole lecture, words per minute
-TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
-CEILING = 220              # above this the answer ran away
-ATTEMPTS = 1               # one request per piece: the retry only happens when the result is off
-PIECES_IN_FLIGHT = 3       # three nine-minute pieces are 40,000 tokens a minute, inside the budget
-SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
+WORDS_PER_MINUTE = 60          # a lecture never speaks slower than this
+WHOLE_MIN, WHOLE_MAX = 40, 260  # the whole transcript against the running time
+
+
+def latin_share(text: str) -> float:
+    """The share of the words that came out in Latin letters."""
+    words = text.split()
+    latin = re.findall(r"[A-Za-z][A-Za-z'\-]{1,}", text)
+    return 100 * len(latin) / max(len(words), 1)
 
 
 def _engine_for(cfg: Config):
@@ -62,158 +62,47 @@ def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
     return tg.download(file_path, dest)
 
 
-def _rate(text: str, seconds: float) -> float:
-    """Words per minute of speech."""
-    return len(text.split()) / max(seconds / 60, 0.1)
+def _read_piece(cfg: Config, engine, chunk: Path, seconds: float, tag: str) -> str:
+    """Transcribe one piece; a thin answer is asked again, then given to a second engine."""
+    minutes = max(seconds / 60, 0.1)
+    raw = engine.transcribe(chunk, seconds, [])
+    if len(raw.split()) / minutes >= WORDS_PER_MINUTE:
+        return raw
 
+    log.info("piece %s came back thin (%d words in %.1f min) - asking again",
+             tag, len(raw.split()), minutes)
+    raw = engine.transcribe(chunk, seconds, [])
+    if len(raw.split()) / minutes >= WORDS_PER_MINUTE:
+        return raw
 
-def _distance(rate: float) -> float:
-    """How far a rate sits from the natural band; 0 inside it."""
-    if TARGET_MIN <= rate <= TARGET_MAX:
-        return 0.0
-    return min(abs(rate - TARGET_MIN), abs(rate - TARGET_MAX))
-
-
-def _best(texts: list[str], seconds: float) -> str:
-    """The attempt closest to the natural band, preferring the fullest answer."""
-    if not texts:
-        return ""
-    return min(texts, key=lambda t: (_distance(_rate(t, seconds)), -len(t.split())))
-
-
-def _quota_like(exc: Exception) -> bool:
-    """A rate limit is a pause, not a lost piece."""
-    text = str(exc).lower()
-    return any(word in text for word in ("429", "resource_exhausted", "quota", "rate limit",
-                                         "too many requests"))
-
-
-def _attempt(engine, chunk: Path, seconds: float) -> str:
-    """One transcription attempt; a busy service is waited out, a failure is an empty answer."""
-    for wait in (0, 20, 45):
-        if wait:
-            log.info("service busy - waiting %ds before asking again", wait)
-            time.sleep(wait)
-        try:
-            return engine.transcribe(chunk, seconds, [])
-        except Exception as exc:         # noqa: BLE001 - one failed try is not a lost piece
-            if not _quota_like(exc):
-                log.exception("an attempt failed on %s", chunk.name)
-                return ""
-            log.warning("rate limited on %s: %s", chunk.name, str(exc)[:140])
-    return ""
-
-
-def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
-               work: Path, tag: str, depth: int = 0) -> str:
-    """Transcribe a span with several parallel tries, splitting it when every try is off."""
-    chunk = work / f"span_{tag}.mp3"
-    extract_chunk(source, start, length, chunk)
+    log.info("piece %s still thin - trying the second engine", tag)
     try:
-        with ThreadPoolExecutor(max_workers=ATTEMPTS) as pool:
-            texts = list(pool.map(lambda _i: _attempt(engine, chunk, length), range(ATTEMPTS)))
-        answer = _best(texts, length)
-        rate = _rate(answer, length)
-        log.info("span %s: %.1f min, best %s words (%.0f per minute) out of %s tries",
-                 tag, length / 60, len(answer.split()), rate,
-                 [round(_rate(t, length)) for t in texts])
-        if rate >= FLOOR:
-            return answer
-        if is_quiet(chunk):
-            log.info("span %s holds no sound - skipped, not a gap", tag)
-            return ""
-        if depth >= 2 or length <= SPLIT_AT:
-            log.warning("span %s stays unusable after %d tries and %d splits", tag, ATTEMPTS, depth)
-            return answer
-        parts = 2 if depth == 0 else 3          # 4.5 minutes, then 3
-        size = length / parts
-        log.info("span %s: splitting into %d and reading each on its own", tag, parts)
-        pieces = [_read_span(cfg, engine, chunk, index * size,
-                             size if index < parts - 1 else length - index * size,
-                             work, f"{tag}{'abcdef'[index]}", depth + 1)
-                  for index in range(parts)]
-        return " ".join(pieces)
-    finally:
-        chunk.unlink(missing_ok=True)
-
-
-def _span_is_quiet(source: Path, start: float, length: float, work: Path, index: int) -> bool:
-    """Whether a piece that came back empty is simply silent."""
-    probe = work / f"quiet_{index:02d}.mp3"
-    extract_chunk(source, start, length, probe)
-    try:
-        return is_quiet(probe)
-    finally:
-        probe.unlink(missing_ok=True)
+        second = engines.transcribe_with_model(cfg, chunk, seconds)
+    except Exception:                    # noqa: BLE001 - the second engine is a bonus
+        log.exception("second engine failed on piece %s", tag)
+        return raw
+    return second if len(second.split()) > len(raw.split()) else raw
 
 
 def _transcribe(cfg: Config, engine, source: Path, work: Path,
-                pieces: list[tuple[float, float]]) -> tuple[list[tuple[float, float, str]],
-                                                             list[tuple[float, float]]]:
-    """Transcribe the pieces two at a time; the text comes back in lecture order.
-
-    Two pieces in flight is the most the free tier allows: a five-minute piece is
-    7,500 audio tokens, two tries of two pieces is 30,000 a minute, under the
-    50,000 tokens per minute the free tier gives.
-    """
-    def one(item: tuple[int, tuple[float, float]]) -> tuple[int, str]:
-        index, (start, length) = item
-        return index, _read_span(cfg, engine, source, start, length, work, f"{index:02d}")
-
-    ordered = list(enumerate(pieces, start=1))
-    with ThreadPoolExecutor(max_workers=PIECES_IN_FLIGHT) as pool:
-        results = dict(pool.map(one, ordered))
-
-    parts: list[tuple[float, float, str]] = []
+                pieces: list[tuple[float, float]]) -> tuple[str, list[tuple[float, float]]]:
+    """Transcribe every piece in order; return the text and any piece that stayed empty."""
+    texts: list[str] = []
     gaps: list[tuple[float, float]] = []
-    for index, (start, length) in ordered:
-        raw = results.get(index, "")
-        if _rate(raw, length) < FLOOR:
-            if _span_is_quiet(source, start, length, work, index):
-                log.info("piece %d holds no sound - skipped, not a gap", index)
-                continue
+    for index, (start, length) in enumerate(pieces, start=1):
+        chunk = work / f"piece_{index:02d}.mp3"
+        extract_chunk(source, start, length, chunk)
+        try:
+            raw = _read_piece(cfg, engine, chunk, length, f"{index:02d}")
+        finally:
+            chunk.unlink(missing_ok=True)
+        minutes = max(length / 60, 0.1)
+        log.info("piece %d/%d: %.1f min, %s words (%.0f per minute)",
+                 index, len(pieces), minutes, len(raw.split()), len(raw.split()) / minutes)
+        if len(raw.split()) / minutes < WORDS_PER_MINUTE:
             gaps.append((start, start + length))
-        parts.append((start, length, raw))
-    return parts, gaps
-
-
-def _trim_overlap(previous: str, text: str) -> str:
-    """Drop the words a piece repeats from the end of the one before it."""
-    if not previous:
-        return text
-    tail = previous.split()[-16:]
-    words = text.split()
-    norm = lambda word: word.strip("،.,!?؟")          # noqa: E731 - a tiny local helper
-    for size in range(min(16, len(tail), len(words)), 3, -1):
-        if [norm(w) for w in tail[-size:]] == [norm(w) for w in words[:size]]:
-            return " ".join(words[size:])
-    return text
-
-
-def _with_timecodes(parts: list[tuple[float, float, str]], every: float = 25.0) -> str:
-    """The transcript with a [mm:ss] mark about every 25 seconds, like a study transcript.
-
-    The model returns text per piece, not per second, so each sentence gets the time
-    its share of the piece's characters points to: close enough to find the place.
-    """
-    out: list[str] = []
-    previous = ""
-    for start, length, text in parts:
-        text = _trim_overlap(previous, text.strip())
-        previous = text
-        sentences = [x for x in re.split(r"(?<=[.!?؟])\s+", text) if x.strip()]
-        if not sentences:
-            continue
-        total = sum(len(x) for x in sentences) or 1
-        clock = start
-        mark = -every
-        for sentence in sentences:
-            if clock - mark >= every:
-                out.append(f"[{_clock(clock)}]")
-                mark = clock
-            out.append(sentence.strip())
-            clock += length * len(sentence) / total
-    return " ".join(out)
+        texts.append(raw)
+    return dedupe_join(texts), gaps
 
 
 def _where(gaps: list[tuple[float, float]]) -> str:
@@ -251,66 +140,37 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
     try:
         source = work / "source.m4a"
-        started = time.time()
         try:
             _fetch_source(cfg, job, tg, source)
         except AudioError:
             return stop("download", MESSAGES["not_audio"])
-        log.info("timing: download %.0fs for %.1f MB", time.time() - started,
-                 source.stat().st_size / 1e6)
 
         if not has_audio(source):
             return stop("no audio stream", MESSAGES["not_audio"])
 
         duration = probe_duration(source)
-        pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=45)
+        pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=60)
         engine = engine or _engine_for(cfg)
-        started = time.time()
-        parts, gaps = _transcribe(cfg, engine, source, work, pieces)
-        text = _with_timecodes(parts)
-        log.info("timing: transcription %.0fs for %d pieces", time.time() - started, len(pieces))
+        text, gaps = _transcribe(cfg, engine, source, work, pieces)
 
         if gaps:
-            # deliver what was read, and say plainly which part is missing
-            say(MESSAGES["gap"].format(where=_where(gaps)))
-            log.warning("delivering a partial transcript, gaps: %s", gaps)
+            return stop(f"gaps {gaps}", MESSAGES["gap"].format(where=_where(gaps)))
         if not text.strip():
             return stop("empty transcript", MESSAGES["unclear"])
 
-        words = len([w for w in text.split() if not w.startswith("[")])
-        per_minute = words / max(duration / 60, 0.1)
+        per_minute = len(text.split()) / max(duration / 60, 0.1)
         if not WHOLE_MIN <= per_minute <= WHOLE_MAX:
-            log.warning("the lecture came back at %.0f words per minute - reading it once more",
-                        per_minute)
-            parts, gaps = _transcribe(cfg, engine, source, work, pieces)
-            text = _with_timecodes(parts)
-            words = len([x for x in text.split() if not x.startswith("[")])
-            per_minute = words / max(duration / 60, 0.1)
-            if not WHOLE_MIN <= per_minute <= WHOLE_MAX:
-                return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
+            return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
-        log.info("transcript: %s words, %.0f per minute", words, per_minute)
-        sentences_before = len([s for s in re.split(r"(?<=[.!?؟])\s+", text) if s.strip()])
-        text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
-        text, spelling = termsfix.fix_spelling(text, cfg)
-        log.info("spelling pass: %s fixes %s", len(spelling), spelling[:10])
-        sentences_after = len([s for s in re.split(r"(?<=[.!?؟])\s+", text) if s.strip()])
-        if sentences_after < sentences_before * 0.95:
-            log.error("the model dropped sentences (%d -> %d) - refusing its text",
-                      sentences_before, sentences_after)
-            return stop("sentences lost", MESSAGES["unclear"])
-        log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
-                 terms_stats.get("terms"), terms_stats.get("latin_before"),
-                 terms_stats.get("latin_after"))
+        log.info("transcript: %s words, %.0f per minute, Latin %.1f%%",
+                 len(text.split()), per_minute, latin_share(text))
 
         title = Path(job.get("file_name") or "").stem
         if not title or title.lower() in ("voice", "lecture", "audio", "video", "file"):
             title = f"محاضرة {date.today().isoformat()}"
         meta = DocMeta.now(title, duration, mode="verbatim",
-                           model=getattr(engine, "name", cfg.engine), words=words)
-        started = time.time()
+                           model=getattr(engine, "name", cfg.engine))
         _deliver(work, meta, text, job, tg)
-        log.info("timing: files %.0fs", time.time() - started)
         store.set_status(job["id"], "done", duration=duration)
         return "done"
 

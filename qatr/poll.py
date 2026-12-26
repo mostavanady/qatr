@@ -17,7 +17,6 @@ from .telegram import Telegram, TelegramError
 log = logging.getLogger("qatr.poll")
 
 HELLO = "أهلاً، أنا قَطْر — ابعت أو حوّل المحاضرة وأنا أرجّعلك النص جاهز للمذاكرة."
-WORKING = "بفرّغ الريكورد…"
 NOT_AUDIO = "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت."
 TOO_BIG = ("الملف {size:.0f} ميجا، وتليجرام مش بيسمح للبوت ينزّل أكتر من "
            f"{BOT_API_DOWNLOAD_LIMIT_MB} ميجا.\n"
@@ -70,7 +69,6 @@ def handle_update(cfg: Config, tg: Telegram, store: JsonStore, update: dict) -> 
     store.enqueue(chat_id, sender.get("id"), sender.get("username"),
                   file_id=media["file_id"], file_name=media["file_name"],
                   file_size=media["file_size"], message_id=message["message_id"])
-    tg.send_message(chat_id, WORKING)
 
 
 def poll_once(cfg: Config, state_path: Path | str, max_jobs: int = 1,

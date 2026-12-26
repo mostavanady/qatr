@@ -130,18 +130,19 @@ def _gemini_text(response) -> str:
 
 
 TRANSCRIBE_HINT = (
-    "Write this Egyptian-Arabic lecture as clean, readable study text, the way a careful editor "
-    "would set it down - not a word-for-word transcript.\n"
-    "Everything the lecturer said has to stay: never summarise, never drop an idea, an example, "
-    "a number or a step, and keep his order. You may only remove the spoken filler (\"يعني\" / "
-    "\"طيب\" / \"آه\" / \"خلاص\" / \"اا\"), the stutters and the repeated words, fix the spelling "
-    "and join a sentence the transcriber broke.\n"
-    "Keep the Arabic Egyptian, exactly his words - never turn it into formal Arabic.\n"
+    "Write this Egyptian-Arabic lecture down in full, from the first word to the last. "
+    "Everything that was said has to be there: never summarise, never shorten, never drop an "
+    "idea, an example or a number.\n"
+    "Write it as readable study text, not as a literal transcript: connected sentences, correct "
+    "spelling, no spoken filler (\"يعني\" / \"آه\" / \"طيب\" / \"خلاص\"), no repeated words, no "
+    "broken sentences. Keep the lecturer's order and his meaning exactly.\n"
+    "Keep the Arabic Egyptian exactly as he said it - never turn it into formal Arabic and never "
+    "change his wording; the only work on the Arabic is dropping filler, fixing spelling and "
+    "joining broken sentences.\n"
     "Every English word - a term, a test, a drug, a device, a score - must be written in LATIN "
     "letters, spelled correctly: \"measure\", not \"ميجر\"; \"peripheral arterial disease\", not "
-    "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin and "
-    "correctly spelled: \"insufficiency\", not \"insufficency\"; \"atherosclerosis\", not "
-    "\"atherosclorosis\". Writing an English word in Arabic letters is an error.\n"
+    "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin as it is. "
+    "Writing an English word in Arabic letters is an error.\n"
     "Return the text only."
 )
 
@@ -198,28 +199,12 @@ class GeminiEngine:
         self.limiter.reserve(estimate)
         uploaded = self._upload(path)
         try:
-            # a general model takes the instruction; the dedicated transcription
-            # model only takes its own audio_transcription_config
-            general = not self.model.startswith("gemini-transcribe")
-            if general:
-                # no thinking: a transcript needs no reasoning, and thinking is what
-                # turns a ten-second answer into a minute-long one
-                try:
-                    config = types.GenerateContentConfig(
-                        max_output_tokens=65536,
-                        thinking_config=types.ThinkingConfig(thinking_budget=0),
-                    )
-                except Exception:        # noqa: BLE001 - an older SDK has no thinking config
-                    config = types.GenerateContentConfig(max_output_tokens=65536)
-            else:
-                config = _transcription_config(types, terms)
+            config = _transcription_config(types, terms)
             try:
-                # an instruction alongside the audio: the model writes the lecture
-                # as readable text with the English in Latin letters from the start
+                # an instruction alongside the audio: English words come out in
+                # Latin letters from the start, so stage two has less to fix
                 response = self._generate([uploaded, types.Part(text=TRANSCRIBE_HINT)], config)
-            except Exception as exc:     # noqa: BLE001 - this model may refuse it
-                log.warning("the instruction part was refused (%s) - transcribing without it",
-                            str(exc)[:160])
+            except Exception:            # noqa: BLE001 - this model may refuse it
                 response = self._generate(uploaded, config)
         finally:
             self._delete(uploaded)

@@ -47,8 +47,8 @@ class Config:
     cf_account_id: str = ""
     cf_api_token: str = ""
     engine: str = "gemini"                 # gemini | groq | cloudflare | whisper
-    transcribe_model: str = "gemini-3.1-flash-lite"
-    summary_model: str = "gemini-3.8-flash"
+    transcribe_model: str = "gemini-transcribe-1"
+    summary_model: str = "gemini-3.5-flash-lite"
     repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
     stage2_model: str = "gemini-2.5-flash"      # STAGE2_MODEL: it fixes the terms, the lite one does not
     stage2_provider: str = "gemini"             # STAGE2_PROVIDER: gemini | cf
@@ -64,7 +64,7 @@ class Config:
     terms_file: Path = DEFAULT_TERMS
     max_minutes: int = 0        # 0 = no cap: a lecture of any length is split into parts
     max_file_mb: int = BOT_API_DOWNLOAD_LIMIT_MB
-    chunk_seconds: int = 540         # nine minutes per request: the longest piece the model still reads cleanly
+    chunk_seconds: int = 540         # 9-minute pieces: short enough that a model never truncates one
     keep_audio: bool = False
     # Delivery
     output_formats: tuple[str, ...] = ("txt", "srt", "docx", "pdf")
@@ -93,8 +93,8 @@ class Config:
             cf_account_id=_env("CF_ACCOUNT_ID"),
             cf_api_token=_env("CF_API_TOKEN"),
             engine=engine,
-            transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-3.1-flash-lite"),
-            summary_model=_env("SUMMARY_MODEL", "gemini-3.8-flash"),
+            transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-transcribe-1"),
+            summary_model=_env("SUMMARY_MODEL", "gemini-3.5-flash-lite"),
             repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
             stage2_model=_env("STAGE2_MODEL", "gemini-2.5-flash"),
             stage2_provider=(_env("STAGE2_PROVIDER", "gemini") or "gemini").lower(),
@@ -108,7 +108,7 @@ class Config:
             terms_file=Path(_env("TERMS_FILE", str(DEFAULT_TERMS))),
             max_minutes=max(0, _env_int("MAX_MINUTES", 0)),
             max_file_mb=max(BOT_API_DOWNLOAD_LIMIT_MB, _env_int("MAX_FILE_MB", BOT_API_DOWNLOAD_LIMIT_MB)),
-            chunk_seconds=min(1800, max(180, _env_int("CHUNK_SECONDS", 540))),
+            chunk_seconds=min(600, max(300, _env_int("CHUNK_SECONDS", 540))),
             keep_audio=_env("KEEP_AUDIO", "0") in ("1", "true", "yes"),
             output_formats=tuple(
                 f.strip() for f in _env("OUTPUT_FORMATS", "txt,srt,docx,pdf").split(",") if f.strip()
