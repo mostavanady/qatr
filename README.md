@@ -7,26 +7,32 @@ with English medical terms kept in English.
 
 He has no payment card, so Oracle Cloud and Google Cloud are out (both require
 one at signup), and every no-card "free VM" in 2026 either sleeps, has no disk,
-or needs a paid plan for compute. The shape below is free, card-free, and needs
-one account he already has to create: GitHub.
+or needs a paid plan for compute. What is live now is free, card-free, and uses
+only accounts he already has: GitHub, and a free Cloudflare Worker.
 
 ```
-GitHub Actions (public repo, cron every 5 minutes)
-   │  getUpdates  ──▶ answers /start /help /status /cancel, queues recordings
-   │  claim one job ──▶ download (≤20 MB) or direct link
-   │  ffmpeg: silence-aware chunking
-   │  Gemini Transcribe 1 (free) → stitch → medical-term rewriting
-   │  TXT + SRT + DOCX + PDF
-   ▼
-Telegram Bot API  ──▶  the user
-   │
-state/queue.json  (committed back by the workflow, so the queue survives)
+Telegram ──▶ Cloudflare Worker  https://qatr.mostavanady.workers.dev/tg
+              │  answers /start /help /status /cancel in ~0.1 s
+              │  writes the recording to Cloudflare KV (job:<status>:…)
+              └─ repository_dispatch ──▶ GitHub Actions starts within seconds
+                                            │ download (≤20 MB) or direct link
+                                            │ ffmpeg: silence-aware chunking
+                                            │ Gemini Transcribe 1 (free)
+                                            │ stitch → medical-term rewriting
+                                            ▼
+                                         TXT + SRT + DOCX + PDF ──▶ Telegram
 ```
 
-Cost of this shape, plainly: a few minutes of latency per job (5-minute
-schedule, and GitHub can start late), and the queue lives in git rather than a
-database. The repository has to be public: a private repo's 2,000 free Actions
-minutes a month cannot carry a 5-minute schedule.
+The webhook is the front door, so nothing waits for a timer: the reply is
+immediate and the transcription starts within a minute. A 10-minute schedule
+still runs `qatr/cli.py drain` as a safety net for a dispatch that never landed.
+The old polling shape (`qatr/poll.py`, `state/queue.json`) is kept as a
+fallback for the case where no Worker is deployed.
+
+Limits, plainly: a bot can only fetch files up to 20 MB (Telegram's cap), so a
+long lecture arrives as a Voice Note (Telegram compresses those) or as a link;
+the free Gemini allowance is about 300 requests a day, roughly 100 two-hour
+lectures.
 
 ## What is in the box
 
@@ -41,9 +47,11 @@ minutes a month cannot carry a 5-minute schedule.
 | `qatr/store.py` | SQLite and D1 backends behind one interface |
 | `qatr/telegram.py` | Bot API client: getFile, download, sendDocument, webhook |
 | `qatr/local_engine.py` | Optional faster-whisper engine for a machine that has RAM |
-| `qatr/poll.py` | One polling run: read updates, answer, queue, process one job |
+| `qatr/poll.py` | Fallback polling run (only when no webhook is deployed) |
 | `qatr/jsonstore.py` | Queue state in `state/queue.json` (committed by the workflow) |
-| `.github/workflows/poll.yml` | The cron that runs it every 5 minutes |
+| `qatr/kvstore.py` | Job queue in Cloudflare KV (status lives in the key name) |
+| `worker/worker.js` | The webhook: instant replies, KV queue, dispatch to Actions |
+| `.github/workflows/poll.yml` | Runs one dispatched recording, plus a 10-minute drain |
 | `tests/test_qatr.py` | Offline end-to-end test (no token, no key, no network) |
 
 ## Run the tests
