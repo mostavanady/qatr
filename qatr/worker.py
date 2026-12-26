@@ -285,6 +285,16 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                 spare = work / f"chunk_{tag}_cf.mp3"
                 extract_chunk(source, begin, end - begin, spare)
                 try:
+                    second = _engines.transcribe_with_model(cfg, spare, end - begin)
+                finally:
+                    spare.unlink(missing_ok=True)
+                if len(second.split()) > len(raw.split()):
+                    log.info("piece %s: the lite model gave %s words instead of %s",
+                             tag, len(second.split()), len(raw.split()))
+                    raw = second
+                    wpm = len(raw.split()) / speech_minutes
+                extract_chunk(source, begin, end - begin, spare)
+                try:
                     alt = _engines.transcribe_with_cf(cfg, spare, end - begin)
                 finally:
                     spare.unlink(missing_ok=True)
