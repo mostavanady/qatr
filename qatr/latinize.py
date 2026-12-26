@@ -430,15 +430,27 @@ def _latin_share(text: str) -> float:
     return len(latin) / max(len(words), 1)
 
 
+REPAIR_FULL_PROMPT = """You are an expert in Egyptian medical lectures and in the English terms they use.
+
+The text below is a transcript of a real Egyptian lecture. Clean it the way a careful editor would:
+remove the filler, the false starts and the repeated words, and keep the sentences in order. Do not
+summarise, do not drop information, and do not add anything.
+
+One rule matters above all: EVERY word that the lecturer said in English - a term, a test, a drug, a
+device, a score - must be written in LATIN letters, spelled correctly. Writing an English term in
+Arabic letters is an error. Keep the Arabic that is really Arabic exactly as it is.
+
+Return only the corrected text, with no explanation and no markdown."""
+
+
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """One model call reads the whole lecture and lists the terms to fix.
+    """One model call cleans the whole lecture and writes its English in Latin.
 
-    The model returns pairs, never a rewritten text: replacing exactly those
-    fragments cannot delete or reword anything else. Two guards run in code -
-    the word count may not move more than 3%, and the share of Latin words may
-    not drop, because a model that "translates" the English terms into Arabic
-    would empty the document of the very terms it is supposed to fix.
+    Two guards run in code before the model's text is accepted: the word count
+    may not move more than 3%, and the share of Latin words may not fall - a
+    model that answers in Arabic-only would empty the document of exactly the
+    terms it is meant to fix, so its answer is thrown away.
     """
     if not text.strip():
         return text, [], {}
@@ -456,44 +468,48 @@ def repair_lecture(text: str, cfg, client=None,
     provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
 
     pieces = windows(text, 55000)[:2]
-    pairs: list[tuple[str, str]] = []
+    corrected: list[str] = []
     calls = {"gemini": 0, "cf": 0}
     for piece in pieces:
+        answer = ""
         if provider == "cf":
-            pairs.extend(_cloudflare_ask(cfg, PROMPT, piece))
+            _cloudflare_ask(cfg, REPAIR_FULL_PROMPT, piece)
             calls["cf"] += 1
-            continue
-        for name in models:
-            try:
-                pairs.extend(parse_terms(_ask(client, name, [PROMPT, piece])))
-                calls["gemini"] += 1
-                break
-            except Exception as exc:          # noqa: BLE001 - quota or a bad model
-                log.info("repair model %s failed: %s", name, str(exc)[:120])
-                continue
+        else:
+            for name in models:
+                try:
+                    answer = _ask(client, name, [REPAIR_FULL_PROMPT, piece])
+                    calls["gemini"] += 1
+                    break
+                except Exception as exc:      # noqa: BLE001 - quota or a bad model
+                    log.info("repair model %s failed: %s", name, str(exc)[:120])
+                    continue
+        corrected.append(answer.strip() or piece)
 
-    out, applied = apply(text, _merge(pairs), known)
-    out, hinted = hints_pass(out)
-    applied.extend(hinted)
-
+    candidate = " ".join(corrected).strip()
     before_words = len(text.split())
-    drift = abs(len(out.split()) - before_words) / max(before_words, 1)
-    share_before, share_after = _latin_share(text), _latin_share(out)
-    if share_after < share_before * 0.9:
-        log.warning("verification: Latin share fell from %.1f%% to %.1f%% - keeping the original",
-                    share_before * 100, share_after * 100)
-        out, applied = text, []
+    after_words = len(candidate.split())
+    drift = abs(after_words - before_words) / max(before_words, 1)
+    share_before, share_after = _latin_share(text), _latin_share(candidate)
+    rejected = (not candidate.strip()) or drift > 0.03 or share_after < share_before
+    if rejected:
+        log.warning("the model's text was rejected (words %.1f%% change, Latin %.1f%% -> %.1f%%)"
+                    " - keeping the original",
+                    drift * 100, share_before * 100, share_after * 100)
+        candidate = text
+    out, hinted = hints_pass(candidate)
 
     stats = {
-        "fixes": len(applied),
+        "fixes": len(hinted),
         "words_before": before_words,
         "words_after": len(out.split()),
         "drift": round(drift, 4),
         "latin_before": round(share_before, 4),
         "latin_after": round(_latin_share(out), 4),
+        "rejected": rejected,
         "left": len(leftovers(out, known or [])),
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
     }
-    return out, applied, stats
+    return out, hinted, stats
