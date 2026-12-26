@@ -135,6 +135,36 @@ async function enqueueAwaiting(env, job) {
   return key;
 }
 
+function todayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function usageSeconds(env, chatId) {
+  const raw = await env.QATR_KV.get(`usage:${chatId}:${todayKey()}`);
+  try {
+    return Number(JSON.parse(raw || "{}").seconds || 0);
+  } catch {
+    return 0;
+  }
+}
+
+async function gate(env, chatId) {
+  const daily = Number(env.DAILY_MINUTES || 60) * 60;
+  if ((await usageSeconds(env, chatId)) >= daily) {
+    return `وصلت لحدك النهاردة (${Math.round(daily / 60)} دقيقة صوت) 🙏\nبكرة نكمل.`;
+  }
+  const active = await env.QATR_KV.get(`active:${chatId}`);
+  if (active) {
+    const waiting = await keyFor(env, "job:awaiting:", active);
+    if (waiting) {
+      await env.QATR_KV.delete(waiting);      // they moved on without picking a format
+    } else {
+      return "عندك محاضرة شغالة دلوقتي — استنى تخلص وبعدين ابعت التانية 🙏";
+    }
+  }
+  return null;
+}
+
 async function keyFor(env, prefix, jobId) {
   for (const name of await listKeys(env, prefix)) {
     if (name.endsWith(`:${jobId}`)) return name;
@@ -203,11 +233,11 @@ async function handle(env, message) {
   if (text.startsWith("/status")) {
     const pending = await listKeys(env, "job:pending:");
     const running = await listKeys(env, "job:running:");
-    if (!pending.length && !running.length) {
-      await send(env, chatId, "مفيش طلبات شغالة عندك.");
-    } else {
-      await send(env, chatId, `في الطابور: ${pending.length} • بيتفرّغ دلوقتي: ${running.length}`);
-    }
+    const used = Math.round((await usageSeconds(env, chatId)) / 60);
+    const daily = Number(env.DAILY_MINUTES || 60);
+    const queue = pending.length + running.length;
+    const head = queue ? `في الطابور: ${queue}` : "مفيش حد مستني دلوقتي";
+    await send(env, chatId, `${head}\nاستخدمت النهاردة: ${used} من ${daily} دقيقة.`);
     return;
   }
   if (text.startsWith("/cancel")) {
@@ -216,6 +246,7 @@ async function handle(env, message) {
       const job = JSON.parse((await env.QATR_KV.get(key)) || "null");
       if (job && job.chat_id === chatId) {
         await env.QATR_KV.delete(key);
+        await env.QATR_KV.delete(`active:${chatId}`);
         await send(env, chatId, "تمام، شلت آخر طلب لسه ما بدأش.");
         return;
       }
@@ -226,6 +257,11 @@ async function handle(env, message) {
 
   const media = fileFrom(message);
   if (media) {
+    const blocked = await gate(env, chatId);
+    if (blocked) {
+      await send(env, chatId, blocked);
+      return;
+    }
     const limitMb = Number(env.MAX_FILE_MB || LIMIT_MB);
     if (media.file_size > limitMb * 1024 * 1024) {
       await send(env, chatId, tooBig(media.file_size / (1024 * 1024), limitMb));
@@ -238,11 +274,17 @@ async function handle(env, message) {
       source_url: null, message_id: message.message_id, created_at: nowIso(),
     };
     await enqueueAwaiting(env, job);
+    await env.QATR_KV.put(`active:${chatId}`, job.id);
     await send(env, chatId, ASK_FORMAT, { reply_markup: formatKeyboard(job.id) });
     return;
   }
 
   if (/^https?:\/\/\S+$/.test(text)) {
+    const blockedLink = await gate(env, chatId);
+    if (blockedLink) {
+      await send(env, chatId, blockedLink);
+      return;
+    }
     if (FOLDER_LINK.test(text)) {
       await send(env, chatId, "اللينك ده فولدر مش ملف. افتحه، دوس على المحاضرة نفسها، وابعتلي لينك الملف.");
       return;
@@ -254,6 +296,7 @@ async function handle(env, message) {
       source_url: text, message_id: message.message_id, created_at: nowIso(),
     };
     await enqueueAwaiting(env, job);
+    await env.QATR_KV.put(`active:${chatId}`, job.id);
     await send(env, chatId, ASK_FORMAT_LINK, { reply_markup: formatKeyboard(job.id) });
     return;
   }
