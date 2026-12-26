@@ -41,6 +41,7 @@ MESSAGES = {
     "folder_link": "اللينك ده فولدر مش ملف. افتحه، دوس على المحاضرة نفسها، وابعتلي لينك الملف.",
     "link_too_big": "الملف اللي في اللينك كبير أوي عليّ دلوقتي",
     "working": "بفرّغ… الجزء {done} من {total}",
+    "polishing": "بظبط المصطلحات…",
     "failed": (
         "حصلت مشكلة وأنا بفرّغ التسجيل، ومقدرتش أكمّله.\n"
         "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
@@ -198,16 +199,29 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         for index, (start, length) in enumerate(pieces, start=1):
             say(MESSAGES["working"].format(done=index, total=len(pieces)))
             raw = transcribe_piece(start, length, f"{index:02d}")
-            rewritten, _hits = vocab.rewrite(raw)
-            repaired, fixes = latinize.repair(rewritten, cfg, known=terms)
-            if fixes:
-                log.info("chunk %s: %s term fixes", index, len(fixes))
-            log.info("chunk %s: %s arabic-script words still matching a known term",
-                     index, len(latinize.leftovers(repaired, terms)))
-            texts.append(repaired)
-            timed.append((start, start + length, repaired))
+            texts.append(raw)
+            timed.append((start, start + length, raw))
 
         text = dedupe_join(texts)
+        if text.strip():
+            # the term repair reads the WHOLE lecture: glossary first, then the
+            # fix, then a verification pass
+            say(MESSAGES["polishing"])
+            text, fixes, stats = latinize.repair_lecture(text, cfg, known=terms)
+            log.info("repair: glossary %s, fixes %s, words %s -> %s, drift %.2f%%, left %s",
+                     stats.get("glossary"), stats.get("fixes"), stats.get("words_before"),
+                     stats.get("words_after"), 100 * stats.get("drift", 0), stats.get("left"))
+            # keep the per-part timings but show the repaired text in the PDF and SRT:
+            # split the repaired lecture back along the original part lengths
+            sizes = [max(len(piece), 1) for piece in texts]
+            total = sum(sizes)
+            cursor, repaired_parts = 0, []
+            for i, size in enumerate(sizes):
+                take = len(text) if i == len(sizes) - 1 else int(len(text) * size / total)
+                repaired_parts.append(text[cursor:cursor + take].strip())
+                cursor += take
+            texts = repaired_parts
+            timed = [(start, end, piece) for (start, end, _old), piece in zip(timed, texts)]
         if not text.strip():
             store.set_status(job["id"], "failed", error="empty transcript")
             say(MESSAGES["failed"].format(error="مفيش كلام اتفهم في التسجيل"))
