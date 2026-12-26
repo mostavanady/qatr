@@ -45,6 +45,7 @@ class FakeTelegram:
         self.source = source
         self.messages: list[str] = []
         self.documents: list[tuple[str, int]] = []
+        self.captions: list[str | None] = []
         self.edits: list[str] = []
 
     def get_file(self, file_id: str):
@@ -64,6 +65,7 @@ class FakeTelegram:
 
     def send_document(self, chat_id, path: Path, filename=None, caption=None):
         self.documents.append((Path(path).name, Path(path).stat().st_size))
+        self.captions.append(caption)
         return {"ok": True}
 
 
@@ -100,7 +102,11 @@ def test_pipeline(tmp: Path) -> None:
     for ext in ("txt", "srt", "docx", "pdf"):
         check(f"{ext} delivered", any(n.endswith("." + ext) for n in names), str(names))
     check("progress was reported", len(tg.messages) >= 2, f"{len(tg.messages)} messages")
-    check("final message is a completion", any("خلصت" in m for m in tg.messages))
+    check("captions carry the format name only",
+          all(c in ("PDF", "Word", "نص", "ترجمة") for c in tg.captions), str(tg.captions))
+    check("no completion commentary is sent",
+          not any(("خلصت" in m) or ("كلمة" in m) or ("المصطلحات" in m) for m in tg.messages),
+          str(tg.messages))
 
     stored = store.get(job_id)
     check("status in the database", stored["status"] == "done", stored["status"])
