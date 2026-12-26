@@ -105,6 +105,21 @@ def extract_chunk(src: Path, start: float, length: float, dst: Path, bitrate: st
     return dst
 
 
+def is_quiet(path: Path, threshold_db: float = -45.0) -> bool:
+    """True when a piece holds no real sound: room tone, a pause, a dead stretch."""
+    result = _run(["ffmpeg", "-v", "info", "-i", str(path), "-af", "volumedetect",
+                   "-f", "null", "-"])
+    text = (result.stderr or b"").decode("utf-8", "replace")
+    for line in text.splitlines():
+        if "mean_volume:" in line:
+            try:
+                mean = float(line.split("mean_volume:")[1].split("dB")[0].strip())
+            except ValueError:
+                return False
+            return mean < threshold_db
+    return False
+
+
 def clock(seconds: float) -> str:
     seconds = max(0, int(round(seconds)))
     hours, rest = divmod(seconds, 3600)
