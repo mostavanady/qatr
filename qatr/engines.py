@@ -119,6 +119,11 @@ def _gemini_text(response) -> str:
     return (getattr(response, "text", None) or "").strip()
 
 
+# gemini-transcribe-1 rejects developer instructions ("Developer instruction is
+# not enabled for this model"), so the Latin-script rule cannot travel with the
+# audio. The transcript is repaired afterwards in qatr/latinize.py instead.
+
+
 def _transcription_config(types, terms: list[str]):
     """Verbatim transcription settings, degrading quietly on older SDKs.
 
