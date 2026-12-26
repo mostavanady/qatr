@@ -4,7 +4,6 @@ The whole pipeline lives in `process_job`:
 
     fetch the file -> cut it into 10-minute pieces -> transcribe each piece
     -> check every piece carries speech -> join them
-    -> clean the text and put the English in Latin
     -> check the whole transcript against the running time
     -> write the PDF and the TXT -> send them
 
@@ -14,6 +13,7 @@ incomplete is never delivered as if it were whole.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -25,7 +25,7 @@ from .engines import QuotaError
 from .formats import DocMeta, write_pdf, write_txt
 from .stitch import dedupe_join
 from .telegram import Telegram, TelegramError
-from . import engines, latinize
+from . import engines
 
 log = logging.getLogger("qatr.worker")
 
@@ -39,6 +39,13 @@ MESSAGES = {
 
 WORDS_PER_MINUTE = 60          # a lecture never speaks slower than this
 WHOLE_MIN, WHOLE_MAX = 40, 260  # the whole transcript against the running time
+
+
+def latin_share(text: str) -> float:
+    """The share of the words that came out in Latin letters."""
+    words = text.split()
+    latin = re.findall(r"[A-Za-z][A-Za-z'\-]{1,}", text)
+    return 100 * len(latin) / max(len(words), 1)
 
 
 def _engine_for(cfg: Config):
@@ -154,11 +161,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         if not WHOLE_MIN <= per_minute <= WHOLE_MAX:
             return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
-        try:
-            text, _fixes, stats = latinize.repair_lecture(text, cfg)
-            log.info("clean pass: %s", stats)
-        except Exception:                # noqa: BLE001 - never lose a finished transcript
-            log.exception("the clean pass failed - sending the raw transcript")
+        log.info("transcript: %s words, %.0f per minute, Latin %.1f%%",
+                 len(text.split()), per_minute, latin_share(text))
 
         title = Path(job.get("file_name") or "محاضرة").stem or "محاضرة"
         meta = DocMeta.now(title, duration, mode="verbatim",
