@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 
 log = logging.getLogger("qatr.termsfix")
 
@@ -79,14 +80,20 @@ def fix_terms(text: str, cfg, client=None) -> tuple[str, list[tuple[str, str]], 
             log.exception("no client for the term pass")
             return text, [], {"latin_before": round(before, 1), "latin_after": round(before, 1)}
 
-    try:
-        response = client.models.generate_content(
-            model=cfg.repair_model,
-            contents=[PROMPT, text],
-        )
-        pairs = parse_pairs(getattr(response, "text", "") or "")
-    except Exception:                    # noqa: BLE001 - a failed pass changes nothing
-        log.exception("the term pass failed - the transcript stays as it is")
+    models = [m for m in (getattr(cfg, "repair_model", ""), "gemini-2.5-flash",
+                          getattr(cfg, "summary_model", "")) if m]
+    for model in models:
+        for attempt in range(3):
+            try:
+                response = client.models.generate_content(model=model, contents=[PROMPT, text])
+                pairs = parse_pairs(getattr(response, "text", "") or "")
+                log.info("term pass answered by %s on attempt %d", model, attempt + 1)
+                break
+            except Exception as exc:     # noqa: BLE001 - a busy model is not a lost pass
+                log.warning("term pass with %s failed (%s) - trying again", model, str(exc)[:120])
+                time.sleep(3 * (attempt + 1))
+        if pairs:
+            break
 
     out, applied = apply(text, pairs)
     after = latin_share(out)
