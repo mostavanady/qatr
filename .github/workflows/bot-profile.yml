@@ -19,25 +19,24 @@ jobs:
         run: |
           set -euo pipefail
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
-          SHORT="بفرّغ تسجيلات محاضراتك وأرجّعلك النص جاهز للمذاكرة."
-          DESC="بفرّغ تسجيلات محاضراتك وأرجّعلك النص جاهز للمذاكرة.
+          SHORT="بفرّغ محاضراتك وأرجّعلك النص جاهز للمذاكرة."
+          DESC="بفرّغ محاضراتك وأرجّعلك النص جاهز للمذاكرة.
 
-          ابعت تسجيل المحاضرة وهسألك بعدها عايز النتيجة إزاي."
+          ابعت أو حوّل المحاضرة، وبعد ما توصلك هسألك عايز النتيجة إزاي."
           CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"},{"command":"status","description":"حالة طلباتك"},{"command":"cancel","description":"تلغي آخر طلب"}]}'
 
-          echo "setMyShortDescription:"
-          curl -s -X POST "$API/setMyShortDescription" --data-urlencode "short_description=$SHORT" -o /tmp/r1.json
-          jq -c '{ok}' /tmp/r1.json
-          echo "setMyDescription:"
-          curl -s -X POST "$API/setMyDescription" --data-urlencode "description=$DESC" -o /tmp/r2.json
-          jq -c '{ok, description: .result.description}' /tmp/r2.json
-          echo "setMyCommands:"
-          curl -s -X POST "$API/setMyCommands" -H 'content-type: application/json' -d "$CMDS" -o /tmp/r3.json
-          jq -c '{ok}' /tmp/r3.json
+          echo "== setMyShortDescription"
+          curl -s -X POST "$API/setMyShortDescription" --data-urlencode "short_description=$SHORT" | jq -c '{ok, description}'
+          echo "== setMyDescription"
+          curl -s -X POST "$API/setMyDescription" --data-urlencode "description=$DESC" | jq -c '{ok}'
+          echo "== setMyCommands"
+          curl -s -X POST "$API/setMyCommands" -H 'content-type: application/json' -d "$CMDS" | jq -c '{ok}'
 
-          echo "--- what Telegram now returns"
-          curl -s "$API/getMyShortDescription" | jq -r '.result.short_description'
-          echo "===="
-          curl -s "$API/getMyDescription" | jq -r '.result.description'
-          echo "===="
-          curl -s "$API/getMyCommands" | jq -r '.result[].command + " - " + .result[].description' 2>/dev/null || curl -s "$API/getMyCommands" | jq -r '.result[] | "\(.command) - \(.description)"'
+          echo "== getMyShortDescription"
+          curl -s "$API/getMyShortDescription" | jq -j '.result.short_description'
+          echo
+          echo "== getMyDescription"
+          curl -s "$API/getMyDescription" | jq -j '.result.description'
+          echo
+          echo "== getMyCommands"
+          curl -s "$API/getMyCommands" | jq -r '.result[] | "\(.command) - \(.description)"'
