@@ -76,7 +76,11 @@ async function sendGallery(env, chatId) {
     ? { type: "photo", media: url, caption: "قَطْر — شكل الشغل معاك خطوة بخطوة 🚆" }
     : { type: "photo", media: url }));
   const ok = await call(env, "sendMediaGroup", { chat_id: chatId, media });
-  if (ok) await env.QATR_KV.put(key, new Date().toISOString());
+  if (ok) {
+    await env.QATR_KV.put(key, new Date().toISOString());
+  } else {
+    console.log("gallery failed for", chatId);   // stays unset, retried on the next /start
+  }
   return ok;
 }
 
