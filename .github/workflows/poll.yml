@@ -4,7 +4,7 @@ on:
   repository_dispatch:
     types: [qatr_job]
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "0 */6 * * *"   # a cheap safety net; repository_dispatch is the real trigger
   workflow_dispatch:
 
 concurrency:
