@@ -28,10 +28,16 @@ log = logging.getLogger("qatr.worker")
 MESSAGES = {
     "received": "استلمت التسجيل. هبدأ أفّرغه وأبعتهولك.",
     "too_big": (
-        "الملف {size:.0f} ميجا، وتليجرام مش بيسمح للبوت ينزّل أكتر من "
-        f"{BOT_API_DOWNLOAD_LIMIT_MB} ميجا.\n"
-        "أسهل حل: ابعته تاني وأنا هرجّعهولك مضغوط — أو ابعته كـ Voice Note، أو ابعت لينك مباشر للملف."
+        "الملف {size:.0f} ميجا، وده أكبر من اللي أقدر أستقبله من تليجرام 🙏\n"
+        "أسهل حل: ارفعه على Google Drive أو Dropbox، خلّيه مفتوح للكل (Anyone with the link)، "
+        "وابعتلي اللينك هنا — هجيبه وأفرّغه عادي."
     ),
+    "link_not_public": (
+        "مش قادر أفتح اللينك 🙏\n"
+        "اتأكد إن الملف مفتوح للكل (Anyone with the link) وابعتلي اللينك تاني."
+    ),
+    "folder_link": "اللينك ده فولدر مش ملف. افتحه، دوس على المحاضرة نفسها، وابعتلي لينك الملف.",
+    "link_too_big": "الملف اللي في اللينك {size:.0f} ميجا، وده أكبر من الحد اللي شغال عليه دلوقتي.",
     "too_long": "التسجيل {minutes:.0f} دقيقة، والحد {limit} دقيقة. قسّمه جزئين وابعتهم ورا بعض.",
     "working": "بفرّغ… الجزء {done} من {total}",
     "done": "خلصت ✅\nالمدة {minutes:.0f} دقيقة، {words} كلمة، والمصطلحات الإنجليزية اتحفظت: {terms}",
@@ -75,21 +81,47 @@ class _WhisperEngine:
         return self.engine.transcribe(path, mode="verbatim").text
 
 
+def _download_link(url: str, dest: Path, max_bytes: int) -> Path:
+    """Fetch the bytes behind a share link, trying each known direct form."""
+    from .links import USER_AGENT, direct_urls, is_drive_folder
+
+    if is_drive_folder(url):
+        raise AudioError(MESSAGES["folder_link"])
+
+    for candidate in direct_urls(url) or [url]:
+        try:
+            with requests.get(candidate, stream=True, timeout=120, allow_redirects=True,
+                              headers={"User-Agent": USER_AGENT}) as response:
+                if response.status_code != 200:
+                    continue
+                ctype = (response.headers.get("content-type") or "").lower()
+                if ctype.startswith("text/html"):
+                    continue          # a sign-in or "request access" page, not the file
+                written = 0
+                with dest.open("wb") as handle:
+                    for piece in response.iter_content(1 << 20):
+                        written += len(piece)
+                        if written > max_bytes:
+                            raise AudioError(MESSAGES["link_too_big"].format(
+                                size=written / (1024 ** 2)))
+                        handle.write(piece)
+                if written:
+                    return dest
+        except requests.RequestException:
+            continue
+    raise AudioError(MESSAGES["link_not_public"])
+
+
 def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
+    limit = cfg.max_file_mb * 1024 * 1024
     if job.get("source_url"):
-        with requests.get(job["source_url"], stream=True, timeout=120) as response:
-            if response.status_code != 200:
-                raise AudioError(MESSAGES["download_failed"])
-            with dest.open("wb") as handle:
-                for piece in response.iter_content(1 << 20):
-                    handle.write(piece)
-        return dest
+        return _download_link(job["source_url"], dest, limit)
 
     size = int(job.get("file_size") or 0)
-    if size > BOT_API_DOWNLOAD_LIMIT_MB * 1024 * 1024:
+    if size > limit:
         raise AudioError(MESSAGES["too_big"].format(size=size / (1024 ** 2)))
     file_path, real_size = tg.get_file(job["file_id"])
-    if real_size > BOT_API_DOWNLOAD_LIMIT_MB * 1024 * 1024:
+    if real_size and real_size > limit:
         raise AudioError(MESSAGES["too_big"].format(size=real_size / (1024 ** 2)))
     return tg.download(file_path, dest)
 
