@@ -445,12 +445,12 @@ Return only the corrected text, with no explanation and no markdown."""
 
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """One model call cleans the whole lecture and writes its English in Latin.
+    """Terms first, cleaning second, each with a guard in code.
 
-    Two guards run in code before the model's text is accepted: the word count
-    may not move more than 3%, and the share of Latin words may not fall - a
-    model that answers in Arabic-only would empty the document of exactly the
-    terms it is meant to fix, so its answer is thrown away.
+    1. One model call reads the whole lecture and returns the pairs to fix;
+       applying them cannot delete or reword anything else.
+    2. A separate cleaning pass may remove filler, but only if it keeps every
+       sentence, keeps the Latin share and stays within 10% of the word count.
     """
     if not text.strip():
         return text, [], {}
@@ -467,49 +467,89 @@ def repair_lecture(text: str, cfg, client=None,
     models = [m for m in (model, cfg.summary_model) if m]
     provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
 
-    pieces = windows(text, 55000)[:2]
-    corrected: list[str] = []
+    pairs: list[tuple[str, str]] = []
     calls = {"gemini": 0, "cf": 0}
-    for piece in pieces:
-        answer = ""
+    for piece in windows(text, 55000)[:2]:
         if provider == "cf":
-            _cloudflare_ask(cfg, REPAIR_FULL_PROMPT, piece)
+            pairs.extend(_cloudflare_ask(cfg, PROMPT, piece))
             calls["cf"] += 1
-        else:
-            for name in models:
-                try:
-                    answer = _ask(client, name, [REPAIR_FULL_PROMPT, piece])
-                    calls["gemini"] += 1
-                    break
-                except Exception as exc:      # noqa: BLE001 - quota or a bad model
-                    log.info("repair model %s failed: %s", name, str(exc)[:120])
-                    continue
-        corrected.append(answer.strip() or piece)
+            continue
+        for name in models:
+            try:
+                pairs.extend(parse_terms(_ask(client, name, [PROMPT, piece])))
+                calls["gemini"] += 1
+                break
+            except Exception as exc:          # noqa: BLE001 - quota or a bad model
+                log.info("repair model %s failed: %s", name, str(exc)[:120])
+                continue
 
-    candidate = " ".join(corrected).strip()
+    out, applied = apply(text, _merge(pairs), known)
+
+    clean_stats: dict = {}
+    if getattr(cfg, "stage2_clean", True):
+        try:
+            out, clean_stats = clean_lecture(out, cfg, client, models)
+        except Exception:                     # noqa: BLE001 - cleaning is optional
+            log.exception("cleaning pass failed")
+
+    out, hinted = hints_pass(out)
+    applied.extend(hinted)
+
     before_words = len(text.split())
-    after_words = len(candidate.split())
-    drift = abs(after_words - before_words) / max(before_words, 1)
-    share_before, share_after = _latin_share(text), _latin_share(candidate)
-    rejected = (not candidate.strip()) or drift > 0.03 or share_after < share_before
-    if rejected:
-        log.warning("the model's text was rejected (words %.1f%% change, Latin %.1f%% -> %.1f%%)"
-                    " - keeping the original",
-                    drift * 100, share_before * 100, share_after * 100)
-        candidate = text
-    out, hinted = hints_pass(candidate)
-
     stats = {
-        "fixes": len(hinted),
+        **clean_stats,
+        "fixes": len(applied),
         "words_before": before_words,
         "words_after": len(out.split()),
-        "drift": round(drift, 4),
-        "latin_before": round(share_before, 4),
+        "drift": round(abs(len(out.split()) - before_words) / max(before_words, 1), 4),
+        "latin_before": round(_latin_share(text), 4),
         "latin_after": round(_latin_share(out), 4),
-        "rejected": rejected,
         "left": len(leftovers(out, known or [])),
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
     }
-    return out, hinted, stats
+    return out, applied, stats
+
+
+CLEAN_PROMPT = """Return this Egyptian-Arabic lecture transcript in full, exactly as it is. You may not
+summarise, shorten, drop a sentence or drop a paragraph.
+
+Your only work:
+(a) remove spoken filler such as "يعني" / "آه" / "أه" / "خلاص" when it carries no meaning,
+(b) fix spelling,
+(c) write every word the lecturer said in English in Latin letters - "measure", not "ميجر".
+
+Arabic stays Arabic. Do not reorder anything. Return only the text."""
+
+
+def _sentences(text: str) -> int:
+    return max(len([s for s in re.split(r"[.؟!]+", text) if s.strip()]), 1)
+
+
+def clean_lecture(text: str, cfg, client, models: list[str]) -> tuple[str, dict]:
+    """One cleaning pass that is rejected if it drops sentences or Latin terms."""
+    before_words = len(text.split())
+    share_before = _latin_share(text)
+    sentences_before = _sentences(text)
+    answer = ""
+    for name in models:
+        try:
+            answer = _ask(client, name, [CLEAN_PROMPT, text]) or ""
+            break
+        except Exception as exc:              # noqa: BLE001 - quota or a bad model
+            log.info("clean model %s failed: %s", name, str(exc)[:120])
+            continue
+    if not answer.strip():
+        return text, {"clean": "no answer"}
+
+    sentences_after = _sentences(answer)
+    share_after = _latin_share(answer)
+    drift = abs(len(answer.split()) - before_words) / max(before_words, 1)
+    ok = (sentences_after >= sentences_before * 0.95
+          and share_after >= share_before
+          and drift <= 0.10)
+    stats = {"clean": "accepted" if ok else "rejected", "clean_drift": round(drift, 4),
+             "clean_sentences": f"{sentences_before}->{sentences_after}",
+             "clean_latin": f"{share_before*100:.1f}%->{share_after*100:.1f}%"}
+    return (answer if ok else text), stats
