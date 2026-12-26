@@ -126,6 +126,13 @@ def _gemini_text(response) -> str:
 # audio. The transcript is repaired afterwards in qatr/latinize.py instead.
 
 
+TRANSCRIBE_HINT = (
+    "Write this Egyptian-Arabic lecture down word for word. Every English word the "
+    "lecturer says - a term, a test, a drug, a device - must be written in English "
+    "letters, never in Arabic letters. Do not summarise and do not skip anything."
+)
+
+
 def _transcription_config(types, terms: list[str]):
     """Verbatim transcription settings, degrading quietly on older SDKs.
 
@@ -179,7 +186,12 @@ class GeminiEngine:
         uploaded = self._upload(path)
         try:
             config = _transcription_config(types, terms)
-            response = self._generate(uploaded, config)
+            try:
+                # an instruction alongside the audio: English words come out in
+                # Latin letters from the start, so stage two has less to fix
+                response = self._generate([uploaded, types.Part(text=TRANSCRIBE_HINT)], config)
+            except Exception:            # noqa: BLE001 - this model may refuse it
+                response = self._generate(uploaded, config)
         finally:
             self._delete(uploaded)
 
