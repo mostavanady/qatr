@@ -70,7 +70,7 @@ jobs:
           from qatr.formats import DocMeta, write_pdf, write_txt
           from qatr.telegram import Telegram
           from qatr.termsfix import fix_terms, latin_share
-          from qatr.worker import _engine_for, _transcribe
+          from qatr.worker import _engine_for, _transcribe, _with_timecodes
 
           cfg = Config.from_env()
           tg = Telegram(cfg.bot_token)
@@ -87,11 +87,13 @@ jobs:
           print(f"duration {duration/60:.1f} min, {len(pieces)} pieces, chunk {cfg.chunk_seconds}s", flush=True)
           engine = _engine_for(cfg)
           with tempfile.TemporaryDirectory() as tmp:
-              text, gaps = _transcribe(cfg, engine, dest, Path(tmp), pieces)
+              parts, gaps = _transcribe(cfg, engine, dest, Path(tmp), pieces)
+          text = _with_timecodes(parts)
           print(f"after transcription: {len(text.split())} words, {latin_share(text):.1f}% Latin, gaps {gaps}", flush=True)
           text, pairs, stats = fix_terms(text, cfg)
           print(f"term pass: {stats}", flush=True)
-          meta = DocMeta.now(name, duration, mode="verbatim", model="gemini")
+          meta = DocMeta.now(name, duration, mode="verbatim", model="gemini",
+                             words=len([w for w in text.split() if not w.startswith("[")]))
           write_txt(Path(f"/tmp/out/{name}.txt"), meta, text)
           write_pdf(Path(f"/tmp/out/{name}.pdf"), meta, [(None, text)])
           print(f"final: {len(text.split())} words, {latin_share(text):.1f}% Latin", flush=True)
