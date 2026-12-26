@@ -181,7 +181,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             rewritten, _hits = vocab.rewrite(raw)
             repaired, fixes = latinize.repair(rewritten, cfg, known=terms)
             if fixes:
-                log.info("chunk %s: latinised %s", index, fixes)
+                log.info("chunk %s: %s term fixes", index, len(fixes))
+            log.info("chunk %s: %s arabic-script words still matching a known term",
+                     index, len(latinize.leftovers(repaired, terms)))
             texts.append(repaired)
             timed.append((start, start + length, repaired))
             chunk.unlink(missing_ok=True)
