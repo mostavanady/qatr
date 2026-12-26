@@ -39,6 +39,7 @@ MESSAGES = {
 }
 
 WORDS_PER_MINUTE = 60          # a lecture never speaks slower than this
+MOST_WORDS_PER_MINUTE = 220    # ... and never faster: above this the answer ran away
 WHOLE_MIN, WHOLE_MAX = 40, 260  # the whole transcript against the running time
 
 
@@ -62,26 +63,38 @@ def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
     return tg.download(file_path, dest)
 
 
+def _rate(text: str, seconds: float) -> float:
+    return len(text.split()) / max(seconds / 60, 0.1)
+
+
+def _believable(text: str, seconds: float) -> bool:
+    """A real lecture sits between the two bounds; outside them the answer is broken."""
+    return WORDS_PER_MINUTE <= _rate(text, seconds) <= MOST_WORDS_PER_MINUTE
+
+
 def _read_piece(cfg: Config, engine, chunk: Path, seconds: float, tag: str) -> str:
-    """Transcribe one piece; a thin answer is asked again, then given to a second engine."""
-    minutes = max(seconds / 60, 0.1)
+    """Transcribe one piece; a thin or runaway answer is asked again, then given to a second engine."""
     raw = engine.transcribe(chunk, seconds, [])
-    if len(raw.split()) / minutes >= WORDS_PER_MINUTE:
+    if _believable(raw, seconds):
         return raw
 
-    log.info("piece %s came back thin (%d words in %.1f min) - asking again",
-             tag, len(raw.split()), minutes)
-    raw = engine.transcribe(chunk, seconds, [])
-    if len(raw.split()) / minutes >= WORDS_PER_MINUTE:
-        return raw
+    log.info("piece %s came back at %.0f words per minute (%d words in %.1f min) - asking again",
+             tag, _rate(raw, seconds), len(raw.split()), seconds / 60)
+    second_try = engine.transcribe(chunk, seconds, [])
+    if _believable(second_try, seconds):
+        return second_try
+    if abs(_rate(second_try, seconds) - 110) < abs(_rate(raw, seconds) - 110):
+        raw = second_try
 
-    log.info("piece %s still thin - trying the second engine", tag)
+    log.info("piece %s still off - trying the second engine", tag)
     try:
-        second = engines.transcribe_with_model(cfg, chunk, seconds)
+        other = engines.transcribe_with_model(cfg, chunk, seconds)
     except Exception:                    # noqa: BLE001 - the second engine is a bonus
         log.exception("second engine failed on piece %s", tag)
         return raw
-    return second if len(second.split()) > len(raw.split()) else raw
+    if _believable(other, seconds) and len(other.split()) > len(raw.split()):
+        return other
+    return raw
 
 
 def _transcribe(cfg: Config, engine, source: Path, work: Path,
@@ -96,10 +109,9 @@ def _transcribe(cfg: Config, engine, source: Path, work: Path,
             raw = _read_piece(cfg, engine, chunk, length, f"{index:02d}")
         finally:
             chunk.unlink(missing_ok=True)
-        minutes = max(length / 60, 0.1)
         log.info("piece %d/%d: %.1f min, %s words (%.0f per minute)",
-                 index, len(pieces), minutes, len(raw.split()), len(raw.split()) / minutes)
-        if len(raw.split()) / minutes < WORDS_PER_MINUTE:
+                 index, len(pieces), length / 60, len(raw.split()), _rate(raw, length))
+        if not _believable(raw, length):
             gaps.append((start, start + length))
         texts.append(raw)
     return dedupe_join(texts), gaps
