@@ -200,8 +200,18 @@ class GeminiEngine:
             # a general model takes the instruction; the dedicated transcription
             # model only takes its own audio_transcription_config
             general = not self.model.startswith("gemini-transcribe")
-            config = (types.GenerateContentConfig(max_output_tokens=65536) if general
-                      else _transcription_config(types, terms))
+            if general:
+                # no thinking: a transcript needs no reasoning, and thinking is what
+                # turns a ten-second answer into a minute-long one
+                try:
+                    config = types.GenerateContentConfig(
+                        max_output_tokens=65536,
+                        thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    )
+                except Exception:        # noqa: BLE001 - an older SDK has no thinking config
+                    config = types.GenerateContentConfig(max_output_tokens=65536)
+            else:
+                config = _transcription_config(types, terms)
             try:
                 # an instruction alongside the audio: the model writes the lecture
                 # as readable text with the English in Latin letters from the start
