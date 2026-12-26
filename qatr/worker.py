@@ -167,11 +167,37 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
         texts: list[str] = []
         timed: list[tuple[float, float, str]] = []
+
+        def transcribe_piece(start: float, length: float, tag: str, depth: int = 0) -> str:
+            """Transcribe one piece; if it comes back suspiciously thin, split it
+            in two and try again. A lecture never speaks slower than ~70 words a
+            minute, so anything far under that lost speech somewhere."""
+            chunk = work / f"chunk_{tag}.mp3"
+            # a small overlap into the silence the cut sits in: no word is lost
+            # at a boundary, and silence means nothing is said twice
+            pad = 1.5
+            begin = max(0.0, start - pad)
+            end = min(duration, start + length + pad)
+            extract_chunk(source, begin, end - begin, chunk)
+            try:
+                raw = engine.transcribe(chunk, end - begin, terms)
+            finally:
+                chunk.unlink(missing_ok=True)
+            minutes = max((end - begin) / 60, 0.1)
+            words = len(raw.split())
+            wpm = words / minutes
+            log.info("piece %s: %.1f min, %s words, %.0f wpm", tag, minutes, words, wpm)
+            if wpm < 70 and (end - begin) > 240 and depth < 2:
+                log.info("piece %s came back thin (%.0f wpm) - splitting it in half", tag, wpm)
+                half = (end - begin) / 2
+                left = transcribe_piece(begin, half, f"{tag}a", depth + 1)
+                right = transcribe_piece(begin + half, end - begin - half, f"{tag}b", depth + 1)
+                return f"{left} {right}"
+            return raw
+
         for index, (start, length) in enumerate(pieces, start=1):
             say(MESSAGES["working"].format(done=index, total=len(pieces)))
-            chunk = work / f"chunk_{index:02d}.mp3"
-            extract_chunk(source, start, length, chunk)
-            raw = engine.transcribe(chunk, length, terms)
+            raw = transcribe_piece(start, length, f"{index:02d}")
             rewritten, _hits = vocab.rewrite(raw)
             repaired, fixes = latinize.repair(rewritten, cfg, known=terms)
             if fixes:
@@ -180,7 +206,6 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                      index, len(latinize.leftovers(repaired, terms)))
             texts.append(repaired)
             timed.append((start, start + length, repaired))
-            chunk.unlink(missing_ok=True)
 
         text = dedupe_join(texts)
         if not text.strip():
