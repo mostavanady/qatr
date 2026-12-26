@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
             processed = 1
         else:
             for _ in range(args.max_jobs):
-                job = store.claim_next()
+                job = store.claim_next(600)   # only jobs a dispatch has not started
                 if job is None:
                     break
                 process_job(cfg, store, job, tg=tg, engine=engine)
