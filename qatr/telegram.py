@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from pathlib import Path
 
 import requests
@@ -12,11 +14,14 @@ class TelegramError(RuntimeError):
 
 
 class Telegram:
-    def __init__(self, token: str, timeout: int = 120):
+    def __init__(self, token: str, timeout: int = 120, base_url: str | None = None):
         if not token:
             raise TelegramError("empty bot token")
-        self.base = f"https://api.telegram.org/bot{token}"
-        self.file_base = f"https://api.telegram.org/file/bot{token}"
+        # A self-hosted Bot API server lifts the 20 MB download cap; the cloud
+        # API stays the default so nothing depends on that server being up.
+        root = (base_url or os.environ.get("TELEGRAM_API_BASE") or "https://api.telegram.org").rstrip("/")
+        self.base = f"{root}/bot{token}"
+        self.file_base = f"{root}/file/bot{token}"
         self.timeout = timeout
 
     # ---------- plumbing ----------
@@ -37,6 +42,9 @@ class Telegram:
 
     def download(self, file_path: str, dest: Path) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if file_path.startswith("/"):        # a local Bot API server stores it on this disk
+            shutil.copyfile(file_path, dest)
+            return dest
         with requests.get(f"{self.file_base}/{file_path}", stream=True, timeout=self.timeout) as response:
             if response.status_code != 200:
                 raise TelegramError(f"تنزيل الملف فشل: HTTP {response.status_code}")
