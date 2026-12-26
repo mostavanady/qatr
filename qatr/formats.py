@@ -118,9 +118,19 @@ def write_docx(path: Path, meta: DocMeta, text: str) -> Path:
 
 
 def _highlight(text: str) -> str:
-    """Escape, then mark every Latin run so English terms stand out in the PDF."""
+    """Escape, then isolate every Latin run so it keeps its own order inside RTL text.
+
+    <bdi> gives each English term its own bidirectional context, which stops
+    "impingement syndrome والـ rotator cuff" from coming out reversed.
+    """
     escaped = html.escape(text)
-    return LATIN_RUN.sub(lambda m: f'<span class="term">{m.group(1)}</span>', escaped)
+
+    def wrap(match: "re.Match[str]") -> str:
+        run = match.group(1).rstrip(" ")
+        tail = match.group(1)[len(run):]
+        return f'<bdi class="term">{run}</bdi>{tail}'
+
+    return LATIN_RUN.sub(wrap, escaped)
 
 
 def _ar_num(n: int) -> str:
@@ -190,8 +200,9 @@ section {{ margin-bottom: 14px; }}
 .sec-label {{ font-family: {head_font}; font-size: 10pt; color: #7a3c12; }}
 .clock {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: #9aa5b1;
   background: #f4f6f8; border-radius: 12px; padding: 1px 9px; }}
-p {{ margin: 0 0 9px 0; text-align: justify; text-justify: inter-word; }}
-.term {{ background: #fff1dc; color: #8a4b00; font-weight: 600; padding: 0 3px; border-radius: 4px; }}
+p {{ margin: 0 0 9px 0; text-align: right; }}
+.term {{ background: #fff1dc; color: #8a4b00; font-weight: 600; padding: 0 3px; border-radius: 4px;
+  unicode-bidi: isolate; white-space: nowrap; }}
 .ltr {{ unicode-bidi: isolate; }}
 </style></head><body>
 <div class="cover"><div class="kicker">تفريغ محاضرة · قَطْر</div>
