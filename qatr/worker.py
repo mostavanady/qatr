@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import hashlib
 import os
+import subprocess
 import shutil
 import tempfile
 import time
@@ -133,11 +134,29 @@ def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
 
 
 def fingerprint(path: Path) -> str:
-    """SHA-256 of the recording itself: the same file always gives the same key."""
+    """SHA-256 of the DECODED audio, so a re-wrapped or re-encoded copy still matches.
+
+    Telegram hands the same recording back in different containers (voice note,
+    file, forwarded copy), and hashing the raw bytes misses all of those. Hashing
+    mono 16 kHz PCM keys the cache on what the lecture sounds like instead.
+    """
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
+    try:
+        process = subprocess.Popen(
+            ["ffmpeg", "-v", "quiet", "-i", str(path), "-ac", "1", "-ar", "16000",
+             "-f", "s16le", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        assert process.stdout is not None
+        for block in iter(lambda: process.stdout.read(1024 * 256), b""):
             digest.update(block)
+        process.wait(timeout=600)
+    except Exception:                      # noqa: BLE001 - fall back to the bytes
+        log.exception("audio fingerprint failed, hashing the file instead")
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
     return digest.hexdigest()
 
 
@@ -194,6 +213,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         duration = probe_duration(source)
         cache_key = f"lecture:{fingerprint(source)}"
         cached = None if job.get("force") else store._get(cache_key)
+        log.info("cache %s for %s (force=%s)", "HIT" if cached else "miss",
+                 cache_key[:24], bool(job.get("force")))
         if cached and cached.get("text"):
             text = cached["text"]
             title = Path(job.get("file_name") or "محاضرة").stem or "محاضرة"
