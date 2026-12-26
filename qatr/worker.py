@@ -42,7 +42,7 @@ MESSAGES = {
 FLOOR = 40                 # below this a piece carries no usable speech
 TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
 CEILING = 220              # above this the answer ran away
-ATTEMPTS = 4               # tries per piece before it is split
+ATTEMPTS = 2               # tries per piece before it is split
 SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
@@ -78,13 +78,27 @@ def _best(texts: list[str], seconds: float) -> str:
     return min(texts, key=lambda t: (_distance(_rate(t, seconds)), -len(t.split())))
 
 
+def _quota_like(exc: Exception) -> bool:
+    """A rate limit is a pause, not a lost piece."""
+    text = str(exc).lower()
+    return any(word in text for word in ("429", "resource_exhausted", "quota", "rate limit",
+                                         "too many requests"))
+
+
 def _attempt(engine, chunk: Path, seconds: float) -> str:
-    """One transcription attempt; a failure is an empty answer, never an exception."""
-    try:
-        return engine.transcribe(chunk, seconds, [])
-    except Exception:                    # noqa: BLE001 - one failed try is not a lost piece
-        log.exception("an attempt failed on %s", chunk.name)
-        return ""
+    """One transcription attempt; a busy service is waited out, a failure is an empty answer."""
+    for wait in (0, 20, 45):
+        if wait:
+            log.info("service busy - waiting %ds before asking again", wait)
+            time.sleep(wait)
+        try:
+            return engine.transcribe(chunk, seconds, [])
+        except Exception as exc:         # noqa: BLE001 - one failed try is not a lost piece
+            if not _quota_like(exc):
+                log.exception("an attempt failed on %s", chunk.name)
+                return ""
+            log.warning("rate limited on %s: %s", chunk.name, str(exc)[:140])
+    return ""
 
 
 def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
@@ -93,7 +107,7 @@ def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
     chunk = work / f"span_{tag}.mp3"
     extract_chunk(source, start, length, chunk)
     try:
-        with ThreadPoolExecutor(max_workers=min(ATTEMPTS, 3)) as pool:
+        with ThreadPoolExecutor(max_workers=ATTEMPTS) as pool:
             texts = list(pool.map(lambda _i: _attempt(engine, chunk, length), range(ATTEMPTS)))
         answer = _best(texts, length)
         rate = _rate(answer, length)
@@ -190,7 +204,7 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return stop("no audio stream", MESSAGES["not_audio"])
 
         duration = probe_duration(source)
-        pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=60)
+        pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=45)
         engine = engine or _engine_for(cfg)
         text, gaps = _transcribe(cfg, engine, source, work, pieces)
 
