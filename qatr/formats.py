@@ -142,27 +142,34 @@ def _highlight(text: str, color: str = "#c9752a", seen: set[str] | None = None) 
     that it is plain text, so the eye lands on the new term instead of on a
     page where every English word is coloured.
     """
-    escaped = html.escape(text)
     seen = seen if seen is not None else set()
     strong = f' style="background:{_rgba(color, 0.16)};color:{_shade(color)}"'
-
-    def wrap(match: "re.Match[str]") -> str:
+    pieces: list[str] = []
+    pos = 0
+    # Escape piece by piece around each Latin run. Escaping the whole string
+    # first lets the run regex match inside an entity ("&#x27;" -> "&#<bdi>x27</bdi>;"),
+    # which is how a stray "x27&#x27;" once reached a page.
+    for match in LATIN_RUN.finditer(text):
+        pieces.append(html.escape(text[pos:match.start()]))
         run = match.group(1).rstrip(" ")
         tail = match.group(1)[len(run):]
         key = run.lower()
         # Inside an isolate WeasyPrint will break a Latin run anywhere rather
         # than at its spaces ("insufficienc|cy"), so multi-word runs get a
         # zero-width space after each word: they may break between words only.
-        body = run.replace(" ", " \u200b") if " " in run else run
+        body = html.escape(run).replace(" ", " \u200b") if " " in run else html.escape(run)
         # A whole English phrase is not "the term": let it wrap like normal text.
         if len(run.split()) > 2:
-            return f'<bdi class="ltr">{body}</bdi>{tail}'
-        if key in seen:
-            return f'<bdi class="ltr">{body}</bdi>{tail}'
-        seen.add(key)
-        return f'<bdi class="term"{strong}>{body}</bdi>{tail}'
-
-    return LATIN_RUN.sub(wrap, escaped)
+            pieces.append(f'<bdi class="ltr">{body}</bdi>')
+        elif key in seen:
+            pieces.append(f'<bdi class="ltr">{body}</bdi>')
+        else:
+            seen.add(key)
+            pieces.append(f'<bdi class="term"{strong}>{body}</bdi>')
+        pieces.append(html.escape(tail))
+        pos = match.end()
+    pieces.append(html.escape(text[pos:]))
+    return "".join(pieces)
 
 
 def _ar_num(n: int) -> str:
