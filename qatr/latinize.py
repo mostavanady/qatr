@@ -23,25 +23,27 @@ _DIACRITICS = dict.fromkeys(
     map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None
 )
 
-PROMPT = """You repair Arabic transcripts of medical and physiotherapy lectures.
+PROMPT = """You are an Egyptian physiotherapy and medical lecturer's assistant with expert
+knowledge of anatomy, physiology, pathology, tests, exercises, equipment and drugs.
 
-Read the WHOLE transcript and find every term the lecturer said in English that came out wrong:
-1. written with ARABIC letters as a phonetic rendering: "الامبينجمنت سندروم" = impingement syndrome,
-   "روتيتور كاف" = rotator cuff, "فروزن شولدر" = frozen shoulder, "تندينوباثي" = tendinopathy;
-2. written in Latin letters but misspelled: "rotater cuff", "impengment", "supraspinatis".
+You get a transcript of a real Egyptian-Arabic lecture, written by a speech model. It writes many
+English medical terms in ARABIC letters ("البريفرال arterial ديزيز" = peripheral arterial disease,
+"الانترمتنت نيوماتيك كومبريشن" = intermittent pneumatic compression, "الالينبرجر اكسرسايز ترينينج" =
+endurance exercise training) and sometimes misspells Latin ones.
 
-Work sentence by sentence: the words around a garbled fragment tell you which English term was meant.
-Be exhaustive - a term left in Arabic letters is a failure. Include anatomy, physiology, pathology,
-tests, exercises, equipment, drugs and named signs.
+Rewrite ONLY those terms:
+- every Arabic fragment that is a phonetic rendering of an English term becomes that English term,
+  spelled correctly, in Latin letters;
+- every garbled Latin spelling becomes the correct English spelling.
+Use the sentence around each fragment to decide which term was meant. Be exhaustive: a term left in
+Arabic letters is a failure. Include anatomy, physiology, pathology, tests, exercises, equipment,
+devices, drugs, scores and named signs.
 
-Rules:
-- Copy the fragment EXACTLY as it appears, including any attached Arabic prefix (والـ, بالـ, للـ).
-- Give the standard English spelling.
-- Never touch ordinary Arabic words, even medical ones the lecturer said in Arabic.
-- Never rephrase, translate, summarise or reorder anything.
+Do not change anything else: keep every Arabic word exactly as it is (do not translate, summarise,
+reorder or clean up), keep numbers, and keep the sentence structure.
 
 Reply with JSON only, no prose:
-{"terms": [{"ar": "<fragment>", "en": "<english term>"}]}
+{"terms": [{"ar": "<fragment exactly as it appears, with any attached prefix>", "en": "<english term>"}]}
 If there is nothing to repair: {"terms": []}."""
 
 RETRY_PROMPT = """These Arabic fragments in a medical lecture transcript are probably English terms
@@ -94,21 +96,17 @@ def parse_terms(raw: str) -> list[tuple[str, str]]:
 def apply(text: str, pairs: list[tuple[str, str]],
           known: list[str] | None = None) -> tuple[str, list[tuple[str, str]]]:
     """Replace only fragments that are present verbatim and phonetically match."""
-    allow = {term.lower() for term in (known or [])}
     applied: list[tuple[str, str]] = []
     for fragment, english in pairs:
         if len(fragment) < 4 or fragment not in text:
             continue
-        known_term = english.lower() in allow
-        if not known_term:
-            has_arabic = any("\u0600" <= ch <= "\u06ff" for ch in fragment)
-            if has_arabic:
-                # an Arabic rendering must sound like the English term
-                if not similar(fragment, english):
-                    continue
-            elif difflib.SequenceMatcher(
-                    None, fragment.lower(), english.lower()).ratio() < 0.75:
-                continue          # a Latin fragment must be a near-miss spelling
+        if len(english) < 3 or not re.search(r"[A-Za-z]{3}", english):
+            continue
+        # The model is the authority on the term. The only guard left is that a
+        # Latin fragment must still resemble its replacement.
+        if not any("\u0600" <= ch <= "\u06ff" for ch in fragment):
+            if difflib.SequenceMatcher(None, fragment.lower(), english.lower()).ratio() < 0.6:
+                continue
         text = text.replace(fragment, english)
         applied.append((fragment, english))
     return text, applied
@@ -119,14 +117,27 @@ def _ask(client, model: str, contents: list) -> str:
     return getattr(response, "text", "") or ""
 
 
-def leftovers(text: str, known: list[str] | None) -> list[str]:
+def candidates(text: str, known: list[str] | None = None) -> list[str]:
+    """Arabic-script words that could be a mangled English term.
+
+    Every long Arabic word is a candidate - the model decides, not the dictionary.
+    Words that already sound like a known term come first.
+    """
+    terms = known or []
+    strong, weak = [], []
+    for word in dict.fromkeys(re.findall(r"[\u0600-\u06ff]{5,}", text)):
+        if any(similar(word, term) for term in terms):
+            strong.append(word)
+        else:
+            weak.append(word)
+    return strong + weak
+
+
+def leftovers(text: str, known: list[str] | None = None) -> list[str]:
     """Arabic-script words that still sound like a known English term."""
     terms = known or []
-    found: list[str] = []
-    for word in re.findall(r"[\u0600-\u06ff]{4,}", text):
-        if any(similar(word, term) for term in terms) and word not in found:
-            found.append(word)
-    return found
+    return [w for w in re.findall(r"[\u0600-\u06ff]{4,}", text)
+            if any(similar(w, term) for term in terms)]
 
 
 def _letters(text: str) -> str:
@@ -210,7 +221,7 @@ def repair(text: str, cfg, client=None,
 
     # Verification: anything still in Arabic letters that sounds like a known term
     # gets one more targeted attempt with a different model.
-    remaining = leftovers(out, known)
+    remaining = candidates(out, known)[:40]
     if remaining:
         try:
             raw = _ask(client, cfg.summary_model,
