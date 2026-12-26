@@ -1,0 +1,213 @@
+"""The job worker: take one queued recording, turn it into files, send them back.
+
+Runs anywhere with Python and ffmpeg - a GitHub Actions job, a laptop, or a
+future server. It never assumes it is the only worker: the store hands out one
+job at a time, and a job that is claimed is marked running before any work.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+import requests
+
+from .audio import AudioError, detect_silences, extract_chunk, has_audio, plan_chunks, probe_duration
+from .config import BOT_API_DOWNLOAD_LIMIT_MB, DISPLAY_NAME, NAME_AR, Config
+from .formats import DocMeta, write_docx, write_pdf, write_srt, write_txt
+from .stitch import dedupe_join
+from .telegram import Telegram, TelegramError
+from .terms import Vocabulary
+
+log = logging.getLogger("qatr.worker")
+
+MESSAGES = {
+    "received": "استلمت التسجيل. هبدأ أفّرغه وأبعتهولك.",
+    "too_big": (
+        "الملف {size:.0f} ميجا، وتليجرام مش بيسمح للبوت ينزّل أكتر من "
+        f"{BOT_API_DOWNLOAD_LIMIT_MB} ميجا.\n"
+        "أسهل حل: ابعته تاني وأنا هرجّعهولك مضغوط — أو ابعته كـ Voice Note، أو ابعت لينك مباشر للملف."
+    ),
+    "too_long": "التسجيل {minutes:.0f} دقيقة، والحد {limit} دقيقة. قسّمه جزئين وابعتهم ورا بعض.",
+    "working": "بفرّغ… الجزء {done} من {total}",
+    "done": "خلصت ✅\nالمدة {minutes:.0f} دقيقة، {words} كلمة، والمصطلحات الإنجليزية اتحفظت: {terms}",
+    "failed": "حصلت مشكلة: {error}",
+    "no_audio": "الملف ده مفيهوش صوت.",
+    "download_failed": "مش عارف أنزّل الملف من تليجرام. ابعته تاني.",
+}
+
+
+def _engine_for(cfg: Config):
+    from . import engines
+
+    if cfg.engine == "gemini":
+        return engines.GeminiEngine(cfg, cfg.gemini_api_key)
+    if cfg.engine == "groq":
+        return engines.GroqEngine(cfg, cfg.groq_api_key)
+    if cfg.engine == "cloudflare":
+        return engines.CloudflareEngine(cfg, "")
+    if cfg.engine == "whisper":
+        return _WhisperEngine(cfg)
+    raise ValueError(f"unknown engine {cfg.engine}")
+
+
+class _WhisperEngine:
+    """Local faster-whisper, for a machine with enough RAM (not a Worker)."""
+
+    name = "whisper"
+
+    def __init__(self, cfg: Config):
+        from .local_engine import TranscriptionEngine
+
+        self.engine = TranscriptionEngine(
+            model_size=os.environ.get("WHISPER_MODEL", "small"),
+            compute_type=os.environ.get("WHISPER_COMPUTE", "int8"),
+        )
+
+    def transcribe(self, path: Path, seconds: float, terms: list[str]) -> str:
+        return self.engine.transcribe(path, mode="verbatim").text
+
+
+def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
+    if job.get("source_url"):
+        with requests.get(job["source_url"], stream=True, timeout=120) as response:
+            if response.status_code != 200:
+                raise AudioError(MESSAGES["download_failed"])
+            with dest.open("wb") as handle:
+                for piece in response.iter_content(1 << 20):
+                    handle.write(piece)
+        return dest
+
+    size = int(job.get("file_size") or 0)
+    if size > BOT_API_DOWNLOAD_LIMIT_MB * 1024 * 1024:
+        raise AudioError(MESSAGES["too_big"].format(size=size / (1024 ** 2)))
+    file_path, real_size = tg.get_file(job["file_id"])
+    if real_size > BOT_API_DOWNLOAD_LIMIT_MB * 1024 * 1024:
+        raise AudioError(MESSAGES["too_big"].format(size=real_size / (1024 ** 2)))
+    return tg.download(file_path, dest)
+
+
+def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
+                engine=None) -> str:
+    """Run one claimed job. Returns the final status."""
+    tg = tg or Telegram(cfg.bot_token)
+    chat_id = job["chat_id"]
+    work = Path(tempfile.mkdtemp(prefix=f"qatr-{job['id'][:8]}-", dir=str(cfg.work_dir)))
+    status_message = job.get("message_id")
+
+    def say(text: str) -> None:
+        if status_message:
+            tg.edit_message(chat_id, status_message, text)
+
+    try:
+        source = work / f"source{Path(job.get('file_name') or 'audio.m4a').suffix or '.m4a'}"
+        try:
+            _fetch_source(cfg, job, tg, source)
+        except AudioError as exc:
+            store.set_status(job["id"], "failed", error=str(exc))
+            say(str(exc))
+            return "failed"
+
+        if not has_audio(source):
+            store.set_status(job["id"], "failed", error="no audio stream")
+            say(MESSAGES["no_audio"])
+            return "failed"
+
+        duration = probe_duration(source)
+        if duration > cfg.max_minutes * 60 + 10:
+            store.set_status(job["id"], "failed", error="too long")
+            say(MESSAGES["too_long"].format(minutes=duration / 60, limit=cfg.max_minutes))
+            return "failed"
+
+        silences = detect_silences(source)
+        pieces = plan_chunks(duration, cfg.chunk_seconds, silences)
+        engine = engine or _engine_for(cfg)
+        vocab = Vocabulary.load(cfg.terms_file)
+        terms = vocab.english
+
+        texts: list[str] = []
+        timed: list[tuple[float, float, str]] = []
+        for index, (start, length) in enumerate(pieces, start=1):
+            say(MESSAGES["working"].format(done=index, total=len(pieces)))
+            chunk = work / f"chunk_{index:02d}.mp3"
+            extract_chunk(source, start, length, chunk)
+            raw = engine.transcribe(chunk, length, terms)
+            rewritten, _hits = vocab.rewrite(raw)
+            texts.append(rewritten)
+            timed.append((start, start + length, rewritten))
+            chunk.unlink(missing_ok=True)
+
+        text = dedupe_join(texts)
+        if not text.strip():
+            store.set_status(job["id"], "failed", error="empty transcript")
+            say(MESSAGES["failed"].format(error="مفيش كلام اتفهم في التسجيل"))
+            return "failed"
+
+        title = Path(job.get("file_name") or "محاضرة").stem or "محاضرة"
+        meta = DocMeta.now(title, duration, mode="verbatim", model=getattr(engine, "name", cfg.engine))
+        meta.terms = tuple(vocab.detect_english(text))
+
+        written: list[tuple[Path, str]] = []
+        if "txt" in cfg.output_formats:
+            written.append((write_txt(work / "transcript.txt", meta, text), "التفريغ نص"))
+        if "srt" in cfg.output_formats:
+            written.append((write_srt(work / "transcript.srt", timed), "الترجمة بالتوقيتات"))
+        if "docx" in cfg.output_formats:
+            written.append((write_docx(work / "transcript.docx", meta, text), "Word"))
+        if "pdf" in cfg.output_formats:
+            sections = [(None if i == 0 else timed[i][0], t) for i, t in enumerate(texts)]
+            written.append((write_pdf(work / "transcript.pdf", meta, sections), "PDF"))
+
+        for path, caption in written:
+            tg.send_document(chat_id, path, caption=f"{caption} • {NAME_AR}")
+
+        words = len(text.split())
+        say(MESSAGES["done"].format(
+            minutes=duration / 60, words=words,
+            terms="، ".join(meta.terms) if meta.terms else "لا شيء"))
+        store.set_status(job["id"], "done", duration=duration)
+        return "done"
+
+    except (TelegramError, AudioError) as exc:
+        store.set_status(job["id"], "failed", error=str(exc)[:300])
+        say(MESSAGES["failed"].format(error=exc))
+        return "failed"
+    except Exception as exc:  # noqa: BLE001 - the job must never vanish silently
+        log.exception("job %s failed", job["id"])
+        store.set_status(job["id"], "failed", error=repr(exc)[:300])
+        say(MESSAGES["failed"].format(error=type(exc).__name__))
+        return "failed"
+    finally:
+        if not cfg.keep_audio:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def run(cfg: Config, store, once: bool = False, max_seconds: int = 330 * 60,
+        idle_sleep: int = 10) -> int:
+    """Process queued jobs. `once` drains what is pending and exits."""
+    started = time.time()
+    processed = 0
+    tg = Telegram(cfg.bot_token)
+    engine = None
+    while True:
+        job = store.claim_next()
+        if job is None:
+            if once:
+                break
+            if time.time() - started > max_seconds:
+                break
+            time.sleep(idle_sleep)
+            continue
+        if engine is None:
+            engine = _engine_for(cfg)
+        process_job(cfg, store, job, tg=tg, engine=engine)
+        processed += 1
+        if once and processed >= 10:
+            break
+        if time.time() - started > max_seconds:
+            break
+    return processed
