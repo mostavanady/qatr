@@ -131,14 +131,16 @@ def _gemini_text(response) -> str:
 
 TRANSCRIBE_HINT = (
     "Write this Egyptian-Arabic lecture down in full, from the first word to the last. "
-    "Never summarise, never shorten, never leave a sentence out.\n"
-    "Clean it as you write: drop the spoken filler (\"يعني\" / \"آه\" / \"طيب\" / \"خلاص\") "
-    "and the repeated words, and keep the order of the lecture.\n"
+    "Everything that was said has to be there: never summarise, never shorten, never drop an "
+    "idea, an example or a number.\n"
+    "Write it as readable study text, not as a literal transcript: connected sentences, correct "
+    "spelling, no spoken filler (\"يعني\" / \"آه\" / \"طيب\" / \"خلاص\"), no repeated words, no "
+    "broken sentences. Keep the lecturer's order and his meaning exactly.\n"
     "Every word the lecturer says in English - a term, a test, a drug, a device, a score - "
     "must be written in LATIN letters, spelled correctly: \"measure\", not \"ميجر\"; "
     "\"peripheral arterial disease\", not \"البريفيريال ارتريال ديزيز\". "
-    "Writing an English word in Arabic letters is an error.\n"
-    "Arabic stays Arabic. Return the text only."
+    "Writing an English word in Arabic letters is an error. Arabic stays Arabic.\n"
+    "Return the text only."
 )
 
 
@@ -153,8 +155,8 @@ def _transcription_config(types, terms: list[str]):
     # and step down if this SDK or model refuses the number.
     caps = [65536, 32768, 16384, None]
     attempts = [
-        {"mode": "VERBATIM", "custom_vocabulary": terms or None, "language_codes": []},
-        {"mode": "VERBATIM"},
+        {"custom_vocabulary": terms or None, "language_codes": []},
+        {"custom_vocabulary": terms or None},
         {},
     ]
     for cap in caps:
