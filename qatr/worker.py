@@ -42,7 +42,7 @@ MESSAGES = {
     "link_too_big": "الملف اللي في اللينك {size:.0f} ميجا، وده أكبر من الحد اللي شغال عليه دلوقتي.",
     "too_long": "التسجيل {minutes:.0f} دقيقة، والحد {limit} دقيقة. قسّمه جزئين وابعتهم ورا بعض.",
     "working": "بفرّغ… الجزء {done} من {total}",
-    "done": "خلصت ✅\nالمدة {minutes:.0f} دقيقة، {words} كلمة، والمصطلحات الإنجليزية اتحفظت: {terms}",
+    "done": "خلصت ✅\nالمدة {length}، {words} كلمة، والمصطلحات الإنجليزية اتحفظت: {terms}",
     "failed": (
         "حصلت مشكلة وأنا بفرّغ التسجيل، ومقدرتش أكمّله.\n"
         "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
@@ -212,8 +212,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             tg.send_document(chat_id, path, caption=f"{caption} • {NAME_AR}")
 
         words = len(text.split())
+        minutes = duration / 60
         say(MESSAGES["done"].format(
-            minutes=duration / 60, words=words,
+            length=f"{minutes:.0f} دقيقة" if minutes >= 1 else "أقل من دقيقة", words=words,
             terms="، ".join(meta.terms) if meta.terms else "لا شيء"))
         store.set_status(job["id"], "done", duration=duration)
         return "done"
