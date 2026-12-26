@@ -49,6 +49,7 @@ class Config:
     engine: str = "gemini"                 # gemini | groq | cloudflare | whisper
     transcribe_model: str = "gemini-transcribe-1"
     summary_model: str = "gemini-3.5-flash-lite"
+    repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
     # Queue storage
     d1_account_id: str = ""
     d1_database_id: str = ""
@@ -91,6 +92,7 @@ class Config:
             engine=engine,
             transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-transcribe-1"),
             summary_model=_env("SUMMARY_MODEL", "gemini-3.5-flash-lite"),
+            repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
             d1_account_id=_env("D1_ACCOUNT_ID"),
             d1_database_id=_env("D1_DATABASE_ID"),
             d1_api_token=_env("D1_API_TOKEN"),
