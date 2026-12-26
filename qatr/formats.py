@@ -133,43 +133,32 @@ def _shade(hex_color: str, factor: float = 0.62) -> str:
 
 
 def _highlight(text: str, color: str = "#c9752a", seen: set[str] | None = None) -> str:
-    """Escape, then isolate every Latin run so it keeps its own order inside RTL text.
+    """Isolate Latin runs and emphasise the opening sentence of a paragraph.
 
-    <bdi> gives each English term its own bidirectional context, which stops
-    "impingement syndrome والـ rotator cuff" from coming out reversed.
-
-    Only the first time a term appears in a section is marked strongly; after
-    that it is plain text, so the eye lands on the new term instead of on a
-    page where every English word is coloured.
+    The English terms are left plain: what the eye should catch is the line that
+    carries the point, so the first sentence of each paragraph is bold on a light
+    tint of the section colour, and the rest reads as normal text.
     """
-    seen = seen if seen is not None else set()
-    strong = f' style="background:{_rgba(color, 0.16)};color:{_shade(color)}"'
     pieces: list[str] = []
     pos = 0
-    # Escape piece by piece around each Latin run. Escaping the whole string
-    # first lets the run regex match inside an entity ("&#x27;" -> "&#<bdi>x27</bdi>;"),
-    # which is how a stray "x27&#x27;" once reached a page.
     for match in LATIN_RUN.finditer(text):
         pieces.append(html.escape(text[pos:match.start()]))
         run = match.group(1).rstrip(" ")
         tail = match.group(1)[len(run):]
-        key = run.lower()
-        # Inside an isolate WeasyPrint will break a Latin run anywhere rather
-        # than at its spaces ("insufficienc|cy"), so multi-word runs get a
-        # zero-width space after each word: they may break between words only.
         body = html.escape(run).replace(" ", " \u200b") if " " in run else html.escape(run)
-        # A whole English phrase is not "the term": let it wrap like normal text.
-        if len(run.split()) > 2:
-            pieces.append(f'<bdi class="ltr">{body}</bdi>')
-        elif key in seen:
-            pieces.append(f'<bdi class="ltr">{body}</bdi>')
-        else:
-            seen.add(key)
-            pieces.append(f'<bdi class="term"{strong}>{body}</bdi>')
+        pieces.append(f'<bdi class="ltr">{body}</bdi>')
         pieces.append(html.escape(tail))
         pos = match.end()
     pieces.append(html.escape(text[pos:]))
-    return "".join(pieces)
+    escaped = "".join(pieces)
+
+    style = f'background:{_rgba(color, 0.13)};border-right:3px solid {color}'
+    stop = re.search(r"[.؟!]\s", escaped)
+    if stop and stop.start() > 12:
+        head = escaped[:stop.end()].strip()
+        rest = escaped[stop.end():]
+        return f'<span class="key" style="{style}">{head}</span> {rest}'
+    return f'<span class="key" style="{style}">{escaped}</span>'
 
 
 def _ar_num(n: int) -> str:
@@ -243,8 +232,8 @@ section {{ margin-bottom: 14px; }}
 .seclabel {{ font-family: {head_font}; font-size: 10pt; color: #fff; }}
 .secc {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: rgba(255,255,255,.85); }}
 p {{ margin: 0 0 9px 0; text-align: right; }}
-.term {{ font-weight: 600; padding: 0 2px; border-radius: 4px; unicode-bidi: isolate;
-  white-space: nowrap; }}
+.key {{ font-weight: 700; padding: 1px 6px; border-radius: 6px; }}
+.term {{ unicode-bidi: isolate; white-space: nowrap; }}
 .ltr {{ unicode-bidi: isolate; }}
 </style></head><body>
 <div class="cover"><div class="kicker">تفريغ محاضرة · قَطْر</div>
