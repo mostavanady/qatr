@@ -35,7 +35,10 @@ MESSAGES = {
     "too_long": "التسجيل {minutes:.0f} دقيقة، والحد {limit} دقيقة. قسّمه جزئين وابعتهم ورا بعض.",
     "working": "بفرّغ… الجزء {done} من {total}",
     "done": "خلصت ✅\nالمدة {minutes:.0f} دقيقة، {words} كلمة، والمصطلحات الإنجليزية اتحفظت: {terms}",
-    "failed": "حصلت مشكلة: {error}",
+    "failed": (
+        "حصلت مشكلة وأنا بفرّغ التسجيل، ومقدرتش أكمّله.\n"
+        "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
+    ),
     "no_audio": "الملف ده مفيهوش صوت.",
     "download_failed": "مش عارف أنزّل الملف من تليجرام. ابعته تاني.",
 }
@@ -101,13 +104,12 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
     status_message = job.get("message_id")
 
     def say(text: str) -> None:
-        # The user's own message cannot be edited by a bot; a failed status edit
-        # must never take the job down with it.
-        if status_message:
-            try:
-                tg.edit_message(chat_id, status_message, text)
-            except Exception:            # noqa: BLE001
-                log.debug("status edit skipped", exc_info=True)
+        # A bot cannot edit the user's own message, so every status is a fresh
+        # message. A failed send must never take the job down with it.
+        try:
+            tg.send_message(chat_id, text)
+        except Exception:                # noqa: BLE001
+            log.debug("status message skipped", exc_info=True)
 
     try:
         source = work / f"source{Path(job.get('file_name') or 'audio.m4a').suffix or '.m4a'}"
