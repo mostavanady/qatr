@@ -54,7 +54,7 @@ jobs:
           print(f"INPUT: words {len(text.split())}, latin share {share(text)*100:.1f}%")
 
           cfg = Config.from_env()
-          for model in ("gemini-2.5-flash", "gemini-3.5-flash-lite"):
+          for model in ("gemini-2.5-flash",):
               cfg.stage2_model = model
               started = time.time()
               try:
@@ -66,8 +66,9 @@ jobs:
               print(f"{model}: {took:.1f}s, words {stats['words_before']} -> {stats['words_after']}, "
                     f"drift {stats['drift']*100:.1f}%, latin {stats['latin_before']*100:.1f}% -> "
                     f"{stats['latin_after']*100:.1f}%, clean {stats.get('clean','-')}, "
-                    f"calls {stats['calls']}, clean_latin {stats.get('clean_latin','-')}, "
-                    f"sentences {stats.get('clean_sentences','-')}")
+                    f"calls {stats['calls']}, clean {stats.get('clean','-')}, "
+                    f"repeats {stats.get('repeats_removed')}, rejoined {stats.get('rejoined')}, "
+                    f"suspicious {stats.get('suspicious')}")
               print("  sample:", out[:300].replace("\n", " "))
               if model == "gemini-2.5-flash":
                   requests.put(f"{base}/values/debug:stage2_out",
