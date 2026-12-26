@@ -175,14 +175,15 @@ def poll_once(cfg: Config, state_path: Path | str, max_jobs: int = 1,
         if key is not None:
             last_cmd[key] = update["update_id"]
     for update in batch:
+        key = _cmd_key(update)
+        if key is not None and last_cmd.get(key) != update["update_id"]:
+            store.state["offset"] = int(update["update_id"]) + 1
+            continue
         try:
             handle_update(cfg, tg, store, update)
         except Exception:            # noqa: BLE001 - one bad update must not stop the run
             log.exception("update %s failed", update.get("update_id"))
         store.state["offset"] = int(update["update_id"]) + 1
-        key = _cmd_key(update)
-        if key is not None and last_cmd.get(key) != update["update_id"]:
-            continue
 
     processed = 0
     engine = None
