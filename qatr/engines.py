@@ -130,17 +130,18 @@ def _gemini_text(response) -> str:
 
 
 TRANSCRIBE_HINT = (
-    "Write this Egyptian-Arabic lecture down word for word, in the order it was said, from the "
-    "first word to the last. This is a verbatim transcript, not a summary and not cleaned-up "
-    "notes: keep every sentence, every repetition, every aside, every example and every number. "
-    "Never shorten and never leave anything out.\n"
-    "Keep the Arabic exactly as the lecturer said it - Egyptian dialect, his own words, no formal "
-    "Arabic, no rewriting. The only cleanup allowed is dropping a stutter like \"اا\" and "
-    "repeated filler syllables; do not tidy the style.\n"
+    "Write this Egyptian-Arabic lecture as clean, readable study text, the way a careful editor "
+    "would set it down - not a word-for-word transcript.\n"
+    "Everything the lecturer said has to stay: never summarise, never drop an idea, an example, "
+    "a number or a step, and keep his order. You may only remove the spoken filler (\"يعني\" / "
+    "\"طيب\" / \"آه\" / \"خلاص\" / \"اا\"), the stutters and the repeated words, fix the spelling "
+    "and join a sentence the transcriber broke.\n"
+    "Keep the Arabic Egyptian, exactly his words - never turn it into formal Arabic.\n"
     "Every English word - a term, a test, a drug, a device, a score - must be written in LATIN "
     "letters, spelled correctly: \"measure\", not \"ميجر\"; \"peripheral arterial disease\", not "
-    "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin as it is. "
-    "Writing an English word in Arabic letters is an error.\n"
+    "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin and "
+    "correctly spelled: \"insufficiency\", not \"insufficency\"; \"atherosclerosis\", not "
+    "\"atherosclorosis\". Writing an English word in Arabic letters is an error.\n"
     "Return the text only."
 )
 
