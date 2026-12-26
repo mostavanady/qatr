@@ -20,7 +20,12 @@ jobs:
           set -euo pipefail
           API="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
           SHORT="تفريغ محاضراتك جاهز للمذاكرة"
-          DESC="أنا قَطْر — بفرّغ تسجيلات محاضراتك وأرجّعلك النص مكتوب وجاهز للمذاكرة، في تليجرام ومن غير أي برامج."
+          DESC=$(cat <<'EOF'
+          أنا قَطْر — بفرّغ تسجيلات المحاضرات وأرجّعلك النص مكتوب بالكامل.
+          ابعت أو حوّل التسجيل، واختار تستلمه إزاي: PDF منسق للمذاكرة، ملف Word، نص TXT، أو ترجمة بتوقيتات SRT.
+          المصطلحات العلمية بتفضل بالإنجليزي زي ما المحاضر قالها، والملف بيوصلك في نفس الشات.
+          EOF
+          )
           CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"},{"command":"cancel","description":"تلغي آخر طلب"}]}'
 
           echo "== setMyShortDescription"
