@@ -1,0 +1,91 @@
+name: pad-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet -r requirements.txt
+
+      - name: Local Bot API server
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          BIN="$HOME/tba/bin/telegram-bot-api"
+          mkdir -p "$HOME/tba/bin" /tmp/tba-data
+          sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src
+          cmake -S /tmp/tba-src -B /tmp/tba-build -DCMAKE_BUILD_TYPE=Release > /tmp/tba-cmake.log 2>&1
+          cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1
+          cp /tmp/tba-build/telegram-bot-api "$BIN"
+          "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
+          for i in $(seq 1 30); do
+            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
+              echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
+              echo "local Bot API server is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -20 /tmp/tba.log || true
+
+      - name: Transcribe the saved PAD recording once
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          CHUNK_SECONDS: "600"
+        run: |
+          mkdir -p /tmp/out
+          python - <<'PY'
+          import time
+          from pathlib import Path
+          from qatr.config import Config
+          from qatr.telegram import Telegram
+
+          cfg = Config.from_env()
+          tg = Telegram(cfg.bot_token)
+          fid = "CQACAgQAAxkBAAMray8175bgc8YcQe8NlAGSaf9OPAIAAjgkAAJ5l3hRxQdqWKRUB3M9BA"
+          path, size = tg.get_file(fid)
+          print("downloading", size, "bytes", flush=True)
+          dest = Path("/tmp/PAD.m4a")
+          tg.download(path, dest)
+          print("downloaded", dest.stat().st_size, flush=True)
+          PY
+          time python -m qatr.cli transcribe /tmp/PAD.m4a --out /tmp/out --formats txt,pdf
+          python - <<'PY'
+          import json, re
+          from pathlib import Path
+          text = Path("/tmp/out/PAD.txt").read_text()
+          body = "\n".join(text.splitlines()[3:])
+          words = body.split()
+          latin = re.findall(r"[A-Za-z][A-Za-z'\-]+", body)
+          print(json.dumps({"words": len(words), "latin_share": round(100*len(latin)/max(len(words),1),1),
+                            "pdf": str(Path('/tmp/out/PAD.pdf').stat().st_size)}, ensure_ascii=False))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pad
+          path: /tmp/out/
