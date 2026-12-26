@@ -161,6 +161,10 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
         duration = probe_duration(source)
         silences = detect_silences(source)
+        quiet = sum(max(0.0, end - start) for start, end in silences)
+        speech = max(duration - quiet, 1.0)
+        log.info("audio: %.1f min, silence %.1f min (%.0f%%), speech %.1f min",
+                 duration / 60, quiet / 60, 100 * quiet / max(duration, 1), speech / 60)
         pieces = plan_chunks(duration, cfg.chunk_seconds, silences)
         engine = engine or _engine_for(cfg)
         vocab = Vocabulary.load(cfg.terms_file)
@@ -185,10 +189,14 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             finally:
                 chunk.unlink(missing_ok=True)
             minutes = max((end - begin) / 60, 0.1)
+            quiet_here = sum(max(0.0, min(e, end) - max(s0, begin))
+                             for s0, e in silences if e > begin and s0 < end)
+            speech_minutes = max(minutes - quiet_here / 60, 0.5)
             words = len(raw.split())
-            wpm = words / minutes
-            log.info("piece %s: %.1f min, %s words, %.0f wpm", tag, minutes, words, wpm)
-            if wpm < 70 and (end - begin) > 240 and depth < 2:
+            wpm = words / speech_minutes
+            log.info("piece %s: %.1f min (%.1f speaking), %s words, %.0f words per speaking minute",
+                     tag, minutes, speech_minutes, words, wpm)
+            if wpm < 60 and (end - begin) > 240 and depth < 2:
                 log.info("piece %s came back thin (%.0f wpm) - splitting it in half", tag, wpm)
                 half = (end - begin) / 2
                 left = transcribe_piece(begin, half, f"{tag}a", depth + 1)
@@ -208,6 +216,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             # fix, then a verification pass
             say(MESSAGES["polishing"])
             text, fixes, stats = latinize.repair_lecture(text, cfg, known=terms)
+            log.info("coverage: %s words over %.1f speaking minutes = %.0f words per speaking minute",
+                     len(text.split()), speech / 60, len(text.split()) / (speech / 60))
             log.info("repair: glossary %s, fixes %s, words %s -> %s, drift %.2f%%, left %s",
                      stats.get("glossary"), stats.get("fixes"), stats.get("words_before"),
                      stats.get("words_after"), 100 * stats.get("drift", 0), stats.get("left"))
