@@ -52,9 +52,11 @@ jobs:
           BIN="$HOME/tba/bin/telegram-bot-api"
           if [ ! -x "$BIN" ]; then
             echo "building telegram-bot-api (once, then cached)"
-            sudo apt-get install -y -qq cmake g++ make libssl-dev zlib1g-dev git > /dev/null 2>&1
+            sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1
             rm -rf /tmp/tba-src /tmp/tba-build
-            git clone --depth 1 https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src || { echo "clone failed - cloud API"; exit 0; }
+            git clone --depth 1 --recurse-submodules --shallow-submodules \
+              https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src \
+              || { echo "clone failed - cloud API"; exit 0; }
             cmake -S /tmp/tba-src -B /tmp/tba-build -DCMAKE_BUILD_TYPE=Release > /tmp/tba-cmake.log 2>&1 \
               && cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1 \
               || { echo "build failed - cloud API"; tail -20 /tmp/tba-cmake.log; exit 0; }
