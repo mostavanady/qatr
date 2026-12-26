@@ -428,7 +428,9 @@ summarise, do not drop information, and do not add anything.
 
 One rule matters above all: EVERY word that the lecturer said in English - a term, a test, a drug, a
 device, a score - must be written in LATIN letters, spelled correctly. Writing an English term in
-Arabic letters is an error. Keep the Arabic that is really Arabic exactly as it is.
+Arabic letters is an error. "البريفيريال ارتريال ديزيز" is wrong; "peripheral arterial disease" is
+right. "الكوزيس" is wrong; "causes" is right. If a word sounds like English, write it in Latin
+letters. Keep the Arabic that is really Arabic exactly as it is.
 
 Return only the corrected text, with no explanation and no markdown."""
 
@@ -481,7 +483,7 @@ def repair_lecture(text: str, cfg, client=None,
     after_words = len(candidate.split())
     drift = abs(after_words - before_words) / max(before_words, 1)
     share_before, share_after = _latin_share(text), _latin_share(candidate)
-    rejected = (not candidate.strip()) or drift > 0.03 or share_after < share_before
+    rejected = (not candidate.strip()) or drift > 0.05 or share_after < share_before + 0.02
     if rejected:
         log.warning("the model's text was rejected (words %.1f%% change, Latin %.1f%% -> %.1f%%)"
                     " - keeping the original",
