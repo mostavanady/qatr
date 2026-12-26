@@ -215,14 +215,21 @@ async function queueAhead(env, job) {
   return ahead;
 }
 
-function arabicDigits(value) {
-  return String(value).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+// Measured on real lectures: 71 MB / 80 minutes of audio took 9.1-13.4 minutes
+// of work, so roughly 0.15 minutes per MB plus setup. The range only ever
+// describes this one recording; when others are ahead there is no number.
+function workRange(sizeBytes) {
+  if (!sizeBytes) return "حوالي ٥–١٥ دقيقة";        // a link: length unknown until it is fetched
+  const mb = sizeBytes / (1024 * 1024);
+  if (mb <= 10) return "حوالي ٣–٥ دقايق";
+  if (mb <= 25) return "حوالي ٥–٧ دقايق";
+  if (mb <= 60) return "حوالي ٧–١٢ دقيقة";
+  return "حوالي ١٠–١٥ دقيقة";
 }
 
-function waitLine(ahead) {
-  if (ahead <= 0) return "هبدأ حالًا وهياخد حوالي ٥ دقايق.";
-  const minutes = Math.max(10, Math.round((ahead * 11 + 10) / 5) * 5);
-  return `هياخد حوالي ${arabicDigits(minutes)} دقيقة تقريبًا.`;
+function waitLine(ahead, sizeBytes) {
+  if (ahead <= 0) return `هبدأ حالًا وهياخد ${workRange(sizeBytes)}.`;
+  return "فيه ناس قبلك، هياخد وقت أطول شوية — هبعتلك أول ما يخلص.";
 }
 
 async function keyFor(env, prefix, jobId) {
@@ -262,7 +269,7 @@ async function handleCallback(env, query) {
   await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تمام ✅" });
   if (messageId) await call(env, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId });
   const ahead = await queueAhead(env, job);
-  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${waitLine(ahead)}`);
+  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${waitLine(ahead, job.file_size)}`);
 
   if (!(await dispatch(env, job))) {
     const pendingKey = await keyFor(env, "job:pending:", jobId);
