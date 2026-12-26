@@ -494,6 +494,10 @@ def repair_lecture(text: str, cfg, client=None,
 
     out, hinted = hints_pass(out)
     applied.extend(hinted)
+    out, repeats = dedupe_adjacent(out)
+    out, rejoined = join_broken(out)
+    out, hinted2 = hints_pass(out)
+    applied.extend(hinted2)
 
     before_words = len(text.split())
     stats = {
@@ -505,6 +509,9 @@ def repair_lecture(text: str, cfg, client=None,
         "latin_before": round(_latin_share(text), 4),
         "latin_after": round(_latin_share(out), 4),
         "left": len(leftovers(out, known or [])),
+        "suspicious": suspicious_arabic(out)[:20],
+        "repeats_removed": repeats,
+        "rejoined": rejoined,
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
@@ -512,15 +519,62 @@ def repair_lecture(text: str, cfg, client=None,
     return out, applied, stats
 
 
-CLEAN_PROMPT = """Return this Egyptian-Arabic lecture transcript in full, exactly as it is. You may not
-summarise, shorten, drop a sentence or drop a paragraph.
 
-Your only work:
-(a) remove spoken filler such as "يعني" / "آه" / "أه" / "خلاص" when it carries no meaning,
-(b) fix spelling,
-(c) write every word the lecturer said in English in Latin letters - "measure", not "ميجر".
 
-Arabic stays Arabic. Do not reorder anything. Return only the text."""
+_LATIN_TOKEN = re.compile(r"[A-Za-z][A-Za-z'\-]*")
+_ARABIC_LETTER = re.compile(r"[\u0600-\u06ff]")
+
+
+def dedupe_adjacent(text: str) -> tuple[str, int]:
+    """Drop a word repeated back to back."""
+    tokens = text.split()
+    out: list[str] = []
+    removed = 0
+    for token in tokens:
+        if out and token.strip("،,.؟!") and token.lower() == out[-1].strip("،,.؟!").lower():
+            removed += 1
+            continue
+        out.append(token)
+    return " ".join(out), removed
+
+
+def join_broken(text: str) -> tuple[str, int]:
+    """Rejoin a one-letter Arabic prefix the transcriber split off."""
+    tokens = text.split()
+    out: list[str] = []
+    joined = 0
+    i = 0
+    prefixes = set("وفبلكأإ")
+    while i < len(tokens):
+        token = tokens[i]
+        if (len(token) == 1 and token in prefixes and i + 1 < len(tokens)
+                and _ARABIC_LETTER.match(tokens[i + 1] or "")):
+            out.append(token + tokens[i + 1])
+            joined += 1
+            i += 2
+            continue
+        out.append(token)
+        i += 1
+    return " ".join(out), joined
+
+
+def suspicious_arabic(text: str) -> list[str]:
+    """Arabic-script words that still look like a known English term."""
+    return leftovers(text, None)
+
+
+CLEAN_PROMPT = """Turn this Egyptian-Arabic lecture transcript into clean, readable study text, the way an
+editor would tidy a spoken lecture. Keep every fact, every example and every explanation - you may
+not summarise, shorten or drop information.
+
+What to do:
+(a) remove the spoken filler: "يعني", "طيب", "آه", "خلاص", "ايه؟", repeated words, false starts;
+(b) fix spelling and broken words, and finish a sentence that was cut off;
+(c) write every word the lecturer said in English in Latin letters, spelled correctly
+    ("measure", not "ميجر"; "disease", not "ديزيز"); never leave an English term in Arabic letters;
+(d) do not leave the same word twice in a row.
+
+Arabic stays Arabic and the order of ideas stays the same. Return only the text."""
 
 
 def _sentences(text: str) -> int:
