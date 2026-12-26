@@ -1,5 +1,6 @@
 name: pad-test
 
+# Runs the real pipeline on the saved PAD recording and sends nothing to anyone.
 on:
   workflow_dispatch:
 
@@ -12,18 +13,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-
       - name: Install
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
           pip install --quiet -r requirements.txt
-
       - name: Local Bot API server
         env:
           API_ID: ${{ secrets.API_ID }}
@@ -41,50 +39,47 @@ jobs:
           for i in $(seq 1 30); do
             if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
               echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
-              echo "local Bot API server is up"
               exit 0
             fi
             sleep 2
           done
           tail -20 /tmp/tba.log || true
-
-      - name: Transcribe the saved PAD recording once
+      - name: The real pipeline, no Telegram send
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
-          CHUNK_SECONDS: "600"
         run: |
           mkdir -p /tmp/out
           python - <<'PY'
-          import time
+          import tempfile
           from pathlib import Path
+          from qatr.audio import detect_silences, plan_chunks, probe_duration
           from qatr.config import Config
+          from qatr.formats import DocMeta, write_pdf, write_txt
           from qatr.telegram import Telegram
+          from qatr.termsfix import fix_terms, latin_share
+          from qatr.worker import _engine_for, _transcribe
 
           cfg = Config.from_env()
           tg = Telegram(cfg.bot_token)
           fid = "CQACAgQAAxkBAAMray8175bgc8YcQe8NlAGSaf9OPAIAAjgkAAJ5l3hRxQdqWKRUB3M9BA"
           path, size = tg.get_file(fid)
-          print("downloading", size, "bytes", flush=True)
           dest = Path("/tmp/PAD.m4a")
           tg.download(path, dest)
-          print("downloaded", dest.stat().st_size, flush=True)
+          duration = probe_duration(dest)
+          pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(dest), search=60)
+          print(f"duration {duration/60:.1f} min, {len(pieces)} pieces, chunk {cfg.chunk_seconds}s", flush=True)
+          engine = _engine_for(cfg)
+          with tempfile.TemporaryDirectory() as tmp:
+              text, gaps = _transcribe(cfg, engine, dest, Path(tmp), pieces)
+          print(f"after transcription: {len(text.split())} words, {latin_share(text):.1f}% Latin, gaps {gaps}", flush=True)
+          text, pairs, stats = fix_terms(text, cfg)
+          print(f"term pass: {stats}", flush=True)
+          meta = DocMeta.now("PAD", duration, mode="verbatim", model="gemini")
+          write_txt(Path("/tmp/out/PAD.txt"), meta, text)
+          write_pdf(Path("/tmp/out/PAD.pdf"), meta, [(None, text)])
+          print(f"final: {len(text.split())} words, {latin_share(text):.1f}% Latin", flush=True)
           PY
-          time python -m qatr.cli transcribe /tmp/PAD.m4a --out /tmp/out --formats txt,pdf
-          python - <<'PY'
-          import json, re
-          from pathlib import Path
-          text = Path("/tmp/out/PAD.txt").read_text()
-          body = "\n".join(text.splitlines()[3:])
-          words = body.split()
-          latin = re.findall(r"[A-Za-z][A-Za-z'\-]+", body)
-          print(json.dumps({"words": len(words), "latin_share": round(100*len(latin)/max(len(words),1),1),
-                            "pdf": str(Path('/tmp/out/PAD.pdf').stat().st_size)}, ensure_ascii=False))
-          PY
-
       - uses: actions/upload-artifact@v4
         with:
           name: pad
