@@ -228,7 +228,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         log.info("timing: transcription %.0fs for %d pieces", time.time() - started, len(pieces))
 
         if gaps:
-            return stop(f"gaps {gaps}", MESSAGES["gap"].format(where=_where(gaps)))
+            # deliver what was read, and say plainly which part is missing
+            say(MESSAGES["gap"].format(where=_where(gaps)))
+            log.warning("delivering a partial transcript, gaps: %s", gaps)
         if not text.strip():
             return stop("empty transcript", MESSAGES["unclear"])
 
