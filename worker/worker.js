@@ -39,14 +39,37 @@ function tooBig(sizeMb, limitMb) {
     `وابعتلي اللينك هنا — هجيبه وأفرّغه عادي.`;
 }
 
-async function send(env, chatId, text) {
+async function send(env, chatId, text, extra = {}) {
   const res = await fetch(`${API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true, ...extra }),
   });
   return res.ok;
 }
+
+async function call(env, method, body) {
+  const res = await fetch(`${API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.ok;
+}
+
+const FORMATS = { pdf: "PDF", docx: "Word", txt: "نص TXT", srt: "ترجمة SRT" };
+
+function formatKeyboard(jobId) {
+  return {
+    inline_keyboard: [
+      [{ text: "PDF", callback_data: `f:${jobId}:pdf` }, { text: "Word", callback_data: `f:${jobId}:docx` }],
+      [{ text: "نص TXT", callback_data: `f:${jobId}:txt` }, { text: "ترجمة SRT", callback_data: `f:${jobId}:srt` }],
+    ],
+  };
+}
+
+const ASK_FORMAT = "وصلني التسجيل ✅\nعايز النتيجة إزاي؟ اختار وأنا أبدأ فورًا.";
+const ASK_FORMAT_LINK = "وصلني اللينك ✅\nعايز النتيجة إزاي؟ اختار وأنا أبدأ فورًا.";
 
 function nowIso() {
   return new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -106,10 +129,55 @@ async function dispatch(env, job) {
   return res.ok;
 }
 
-async function enqueue(env, job) {
-  const key = `job:pending:${job.created_at}:${job.id}`;
-  await env.QATR_KV.put(key, JSON.stringify({ ...job, status: "pending" }));
+async function enqueueAwaiting(env, job) {
+  const key = `job:awaiting:${job.created_at}:${job.id}`;
+  await env.QATR_KV.put(key, JSON.stringify({ ...job, status: "awaiting" }));
   return key;
+}
+
+async function keyFor(env, prefix, jobId) {
+  for (const name of await listKeys(env, prefix)) {
+    if (name.endsWith(`:${jobId}`)) return name;
+  }
+  return null;
+}
+
+async function handleCallback(env, query) {
+  const [tag, jobId, fmt] = (query.data || "").split(":");
+  const message = query.message || {};
+  const chatId = (message.chat || {}).id;
+  const messageId = message.message_id;
+
+  if (tag !== "f" || !jobId || !FORMATS[fmt]) {
+    await call(env, "answerCallbackQuery", { callback_query_id: query.id });
+    return;
+  }
+  const key = await keyFor(env, "job:awaiting:", jobId);
+  if (!key) {
+    await call(env, "answerCallbackQuery", {
+      callback_query_id: query.id, text: "الطلب ده قديم — ابعت التسجيل تاني 🙏",
+    });
+    return;
+  }
+  const job = JSON.parse((await env.QATR_KV.get(key)) || "null");
+  if (!job) {
+    await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "ابعت التسجيل تاني 🙏" });
+    return;
+  }
+  await env.QATR_KV.delete(key);
+  job.fmt = fmt;
+  job.status = "pending";
+  await env.QATR_KV.put(`job:pending:${job.created_at}:${job.id}`, JSON.stringify(job));
+
+  await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تمام ✅" });
+  if (messageId) await call(env, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId });
+  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]} وأبعتهولك أول ما يخلص.`);
+
+  if (!(await dispatch(env, job))) {
+    const pendingKey = await keyFor(env, "job:pending:", jobId);
+    if (pendingKey) await env.QATR_KV.delete(pendingKey);
+    await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت الملف تاني بعد لحظة 🙏");
+  }
 }
 
 async function handle(env, message) {
@@ -169,12 +237,8 @@ async function handle(env, message) {
       file_id: media.file_id, file_name: media.file_name, file_size: media.file_size,
       source_url: null, message_id: message.message_id, created_at: nowIso(),
     };
-    const mediaKey = await enqueue(env, job);
-    await send(env, chatId, "استلمت التسجيل ✅ بدأت أفرّغه حالًا، وهبعتلك الملفات هنا أول ما يخلص.");
-    if (!(await dispatch(env, job))) {
-      await env.QATR_KV.delete(mediaKey);
-      await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت الملف تاني بعد لحظة 🙏");
-    }
+    await enqueueAwaiting(env, job);
+    await send(env, chatId, ASK_FORMAT, { reply_markup: formatKeyboard(job.id) });
     return;
   }
 
@@ -189,12 +253,8 @@ async function handle(env, message) {
       file_id: null, file_name: "lecture", file_size: null,
       source_url: text, message_id: message.message_id, created_at: nowIso(),
     };
-    const urlKey = await enqueue(env, job);
-    await send(env, chatId, "استلمت اللينك ✅ بدأت أفرّغه حالًا، وهبعتلك الملفات هنا أول ما يخلص.");
-    if (!(await dispatch(env, job))) {
-      await env.QATR_KV.delete(urlKey);
-      await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت اللينك تاني بعد لحظة 🙏");
-    }
+    await enqueueAwaiting(env, job);
+    await send(env, chatId, ASK_FORMAT_LINK, { reply_markup: formatKeyboard(job.id) });
     return;
   }
 
@@ -220,6 +280,11 @@ export default {
     try {
       update = await request.json();
     } catch {
+      return new Response("ok");
+    }
+    if (update.callback_query) {
+      ctx.waitUntil(handleCallback(env, update.callback_query)
+        .catch((err) => console.log("callback failed", err && err.message)));
       return new Response("ok");
     }
     const message = update.message || update.edited_message;
