@@ -7,8 +7,9 @@ on:
     - cron: "0 3 * * *"   # once a day, cheap insurance; repository_dispatch is the real trigger
   workflow_dispatch:
 
+# One group per recording, so several lectures run at the same time.
 concurrency:
-  group: qatr
+  group: qatr-${{ github.event.client_payload.id || github.run_id }}
   cancel-in-progress: false
 
 permissions:
