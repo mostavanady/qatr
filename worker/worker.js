@@ -24,17 +24,17 @@ const FOLDER_LINK = /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//;
 function welcome(name, quip) {
   const hi = name ? `أهلاً يا ${name} 👋` : "أهلاً 👋";
   return `${hi}\nأنا قَطْر، بفرّغ محاضراتك وأرجّعلك النص مكتوب جاهز للمذاكرة.\n\n` +
-    `ابعتلي تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو لحد ٢٠ ميجا) أو لينك مباشر، وأرجّعلك:\n` +
+    `ابعتلي تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو) أو لينك مباشر، وأرجّعلك:\n` +
     `• النص كامل TXT\n• ملف Word\n• ترجمة بتوقيتات SRT\n• PDF منسّق\n\n` +
     `/status حالة طلباتك • /cancel تلغي آخر طلب\n\n${quip}`;
 }
 
 const HELP_TEXT =
-  "ابعت تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو لحد ٢٠ ميجا) أو لينك مباشر للملف.\n" +
-  "الحد ١٢٠ دقيقة للتسجيل.\n/status • /cancel";
+  "ابعت تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو) أو لينك مباشر للملف.\n" +
+  "/status • /cancel";
 
 function tooBig(sizeMb, limitMb) {
-  return `الملف ${Math.round(sizeMb)} ميجا، وده أكبر من اللي أقدر أستقبله من تليجرام 🙏\n` +
+  return `الملف ده كبير على تليجرام 🙏\n` +
     `أسهل حل: ارفعه على Google Drive أو Dropbox، خلّيه مفتوح للكل (Anyone with the link)، ` +
     `وابعتلي اللينك هنا — هجيبه وأفرّغه عادي.`;
 }
@@ -215,20 +215,10 @@ async function queueAhead(env, job) {
   return ahead;
 }
 
-// Measured on real lectures: 71 MB / 80 minutes of audio took 9.1-13.4 minutes
-// of work, so roughly 0.15 minutes per MB plus setup. The range only ever
-// describes this one recording; when others are ahead there is no number.
-function workRange(sizeBytes) {
-  if (!sizeBytes) return "حوالي ٥–١٥ دقيقة";        // a link: length unknown until it is fetched
-  const mb = sizeBytes / (1024 * 1024);
-  if (mb <= 10) return "حوالي ٣–٥ دقايق";
-  if (mb <= 25) return "حوالي ٥–٧ دقايق";
-  if (mb <= 60) return "حوالي ٧–١٢ دقيقة";
-  return "حوالي ١٠–١٥ دقيقة";
-}
-
-function waitLine(ahead, sizeBytes) {
-  if (ahead <= 0) return `هبدأ حالًا وهياخد ${workRange(sizeBytes)}.`;
+// No numbers, ever: the user is told it started, and that a queue makes it
+// slower. A made-up duration is worse than none.
+function waitLine(ahead) {
+  if (ahead <= 0) return "هبدأ فيه وأبعتهولك أول ما يخلص.";
   return "فيه ناس قبلك، هياخد وقت أطول شوية — هبعتلك أول ما يخلص.";
 }
 
@@ -269,7 +259,7 @@ async function handleCallback(env, query) {
   await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تمام ✅" });
   if (messageId) await call(env, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId });
   const ahead = await queueAhead(env, job);
-  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${waitLine(ahead, job.file_size)}`);
+  await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${waitLine(ahead)}`);
 
   if (!(await dispatch(env, job))) {
     const pendingKey = await keyFor(env, "job:pending:", jobId);
@@ -305,7 +295,7 @@ async function handle(env, message) {
     const used = Math.round((await usageSeconds(env, chatId)) / 60);
     const queue = pending.length + running.length;
     const head = queue ? `في الطابور: ${queue}` : "مفيش حد مستني دلوقتي";
-    await send(env, chatId, `${head}\nفرّغت النهاردة: ${used} دقيقة.`);
+    await send(env, chatId, head);
     return;
   }
   if (text.startsWith("/cancel")) {
