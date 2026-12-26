@@ -124,7 +124,20 @@ async function dispatch(env, job) {
       "content-type": "application/json",
       "user-agent": "qatr-worker",
     },
-    body: JSON.stringify({ event_type: "qatr_job", client_payload: job }),
+    // GitHub allows at most 10 properties in client_payload; send only what the job needs.
+    body: JSON.stringify({
+      event_type: "qatr_job",
+      client_payload: {
+        id: job.id,
+        chat_id: job.chat_id,
+        file_id: job.file_id,
+        file_name: job.file_name,
+        file_size: job.file_size,
+        source_url: job.source_url,
+        created_at: job.created_at,
+        fmt: job.fmt,
+      },
+    }),
   });
   return res.ok;
 }
