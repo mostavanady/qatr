@@ -24,12 +24,12 @@ const FOLDER_LINK = /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//;
 function welcome(name) {
   const hi = name ? `أهلاً يا ${name} 👋` : "أهلاً 👋";
   return `${hi} ابعت أو حوّل المحاضرة وأنا أرجّعلك النص جاهز للمذاكرة.\n\n` +
-    `/help للمساعدة • /status حالة طلباتك • /cancel تلغي آخر طلب`;
+    `/help للمساعدة • /cancel تلغي آخر طلب`;
 }
 
 const HELP_TEXT =
   "ابعت تسجيل المحاضرة أو لينك مباشر للملف.\n" +
-  "/status • /cancel";
+  "/help • /cancel";
 
 function tooBig(sizeMb, limitMb) {
   return `الملف ده كبير على تليجرام 🙏\n` +
@@ -289,15 +289,6 @@ async function handle(env, message) {
       await send(env, chatId, `${pick}\n\nابعت تسجيل المحاضرة وأنا أرجّعلك النص وWord وSRT وPDF. /help لو محتاج تفاصيل.`);
     }
     await sendGallery(env, chatId);
-    return;
-  }
-  if (text.startsWith("/status")) {
-    const pending = await listKeys(env, "job:pending:");
-    const running = await listKeys(env, "job:running:");
-    const used = Math.round((await usageSeconds(env, chatId)) / 60);
-    const queue = pending.length + running.length;
-    const head = queue ? `في الطابور: ${queue}` : "مفيش حد مستني دلوقتي";
-    await send(env, chatId, head);
     return;
   }
   if (text.startsWith("/cancel")) {
