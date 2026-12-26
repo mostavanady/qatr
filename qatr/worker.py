@@ -20,7 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from .audio import AudioError, detect_silences, extract_chunk, has_audio, plan_chunks, probe_duration
+from .audio import (AudioError, detect_silences, extract_chunk, has_audio, is_quiet,
+                    plan_chunks, probe_duration)
 from .config import Config
 from .engines import QuotaError
 from .formats import DocMeta, write_pdf, write_txt
@@ -101,6 +102,9 @@ def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
                  [round(_rate(t, length)) for t in texts])
         if rate >= FLOOR:
             return answer
+        if is_quiet(chunk):
+            log.info("span %s holds no sound - skipped, not a gap", tag)
+            return ""
         if depth >= 2 or length <= SPLIT_AT:
             log.warning("span %s stays unusable after %d tries and %d splits", tag, ATTEMPTS, depth)
             return answer
@@ -116,6 +120,16 @@ def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
         chunk.unlink(missing_ok=True)
 
 
+def _span_is_quiet(source: Path, start: float, length: float, work: Path, index: int) -> bool:
+    """Whether a piece that came back empty is simply silent."""
+    probe = work / f"quiet_{index:02d}.mp3"
+    extract_chunk(source, start, length, probe)
+    try:
+        return is_quiet(probe)
+    finally:
+        probe.unlink(missing_ok=True)
+
+
 def _transcribe(cfg: Config, engine, source: Path, work: Path,
                 pieces: list[tuple[float, float]]) -> tuple[str, list[tuple[float, float]]]:
     """Transcribe every piece in order; return the text and any piece that stayed empty."""
@@ -124,6 +138,9 @@ def _transcribe(cfg: Config, engine, source: Path, work: Path,
     for index, (start, length) in enumerate(pieces, start=1):
         raw = _read_span(cfg, engine, source, start, length, work, f"{index:02d}")
         if _rate(raw, length) < FLOOR:
+            if _span_is_quiet(source, start, length, work, index):
+                log.info("piece %d holds no sound - skipped, not a gap", index)
+                continue
             gaps.append((start, start + length))
         texts.append(raw)
     return dedupe_join(texts), gaps
