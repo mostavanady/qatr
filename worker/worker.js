@@ -148,6 +148,7 @@ async function dispatch(env, job) {
  source_url: job.source_url,
  created_at: job.created_at,
  fmt: job.fmt,
+ force: job.force ? 1 : 0,
  },
  }),
  });
@@ -223,6 +224,28 @@ async function handleCallback(env, query) {
  const message = query.message || {};
  const chatId = (message.chat || {}).id;
  const messageId = message.message_id;
+
+ // the cached lecture goes through the pipeline again when the user asks
+ if (tag === "re" && jobId) {
+ const cached = JSON.parse((await env.QATR_KV.get(`lecture:${jobId}`)) || "null");
+ if (!cached || !cached.file_id) {
+ await call(env, "answerCallbackQuery", {
+ callback_query_id: query.id, text: "مش قادر ألاقي التسجيل، ابعته تاني",
+ });
+ return;
+ }
+ const job = {
+ id: crypto.randomUUID().replace(/-/g, "").slice(0, 16),
+ chat_id: chatId, user_id: null, username: "",
+ file_id: cached.file_id, file_name: cached.file_name, file_size: cached.file_size,
+ source_url: null, message_id: messageId, created_at: nowIso(), force: 1,
+ };
+ await enqueueAwaiting(env, job);
+ await env.QATR_KV.put(`active:${chatId}`, job.id);
+ await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تمام" });
+ await send(env, chatId, ASK_FORMAT, { reply_markup: formatKeyboard(job.id) });
+ return;
+ }
 
  if (tag !== "f" || !jobId || !FORMATS[fmt]) {
  await call(env, "answerCallbackQuery", { callback_query_id: query.id });
