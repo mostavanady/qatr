@@ -26,6 +26,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
           pip install --quiet -r requirements.txt
+      - name: Cache the local Bot API server
+        uses: actions/cache@v4
+        with:
+          path: ~/tba/bin
+          key: telegram-bot-api-v1
       - name: Local Bot API server
         env:
           API_ID: ${{ secrets.API_ID }}
@@ -34,11 +39,13 @@ jobs:
         run: |
           BIN="$HOME/tba/bin/telegram-bot-api"
           mkdir -p "$HOME/tba/bin" /tmp/tba-data
-          sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1
-          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src
-          cmake -S /tmp/tba-src -B /tmp/tba-build -DCMAKE_BUILD_TYPE=Release > /tmp/tba-cmake.log 2>&1
-          cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1
-          cp /tmp/tba-build/telegram-bot-api "$BIN"
+          if [ ! -x "$BIN" ]; then
+            sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1
+            git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src
+            cmake -S /tmp/tba-src -B /tmp/tba-build -DCMAKE_BUILD_TYPE=Release > /tmp/tba-cmake.log 2>&1
+            cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1
+            cp /tmp/tba-build/telegram-bot-api "$BIN"
+          fi
           "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
           for i in $(seq 1 30); do
             if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
