@@ -1,0 +1,100 @@
+name: engine-compare
+
+# One 9-minute slice of the saved PAD recording through two engines, nothing sent anywhere.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet -r requirements.txt
+      - name: Local Bot API server
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          BIN="$HOME/tba/bin/telegram-bot-api"
+          mkdir -p "$HOME/tba/bin" /tmp/tba-data
+          sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src
+          cmake -S /tmp/tba-src -B /tmp/tba-build -DCMAKE_BUILD_TYPE=Release > /tmp/tba-cmake.log 2>&1
+          cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1
+          cp /tmp/tba-build/telegram-bot-api "$BIN"
+          "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
+          for i in $(seq 1 30); do
+            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
+              echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -20 /tmp/tba.log || true
+      - name: Same slice, two engines
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p /tmp/out
+          python - <<'PY'
+          import time
+          from pathlib import Path
+          from google import genai
+          from google.genai import types
+          from qatr.audio import extract_chunk
+          from qatr.config import Config
+          from qatr.engines import TRANSCRIBE_HINT, GeminiEngine
+          from qatr.telegram import Telegram
+          from qatr.termsfix import latin_share
+
+          cfg = Config.from_env()
+          tg = Telegram(cfg.bot_token)
+          fid = "CQACAgQAAxkBAAMray8175bgc8YcQe8NlAGSaf9OPAIAAjgkAAJ5l3hRxQdqWKRUB3M9BA"
+          path, _size = tg.get_file(fid)
+          source = Path("/tmp/PAD.m4a")
+          tg.download(path, source)
+          chunk = Path("/tmp/slice.mp3")
+          extract_chunk(source, 0.0, 540.0, chunk)
+          minutes = 9.0
+          print(f"slice: {chunk.stat().st_size/1e6:.1f} MB, {minutes} min", flush=True)
+
+          def report(tag, text, elapsed):
+              words = len(text.split())
+              print(f"{tag}: {words} words, {words/minutes:.0f} per minute, "
+                    f"Latin {latin_share(text):.1f}%, {elapsed:.0f}s", flush=True)
+              Path(f"/tmp/out/{tag}.txt").write_text(text)
+              print(f"{tag} head: {text[:220]}", flush=True)
+
+          engine = GeminiEngine(cfg, cfg.gemini_api_key)
+          t0 = time.time()
+          raw = engine.transcribe(chunk, 540.0, [])
+          report("transcribe-1-no-hint", raw, time.time() - t0)
+
+          client = genai.Client(api_key=cfg.gemini_api_key, http_options={"api_version": "v1beta"})
+          uploaded = client.files.upload(file=str(chunk), config={"mime_type": "audio/mp3"})
+          t0 = time.time()
+          response = client.models.generate_content(
+              model="gemini-2.5-flash",
+              contents=[uploaded, types.Part(text=TRANSCRIBE_HINT)],
+              config=types.GenerateContentConfig(max_output_tokens=65536),
+          )
+          report("2.5-flash-with-prompt", response.text or "", time.time() - t0)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare
+          path: /tmp/out/
