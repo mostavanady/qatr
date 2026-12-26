@@ -23,7 +23,7 @@ jobs:
           DESC="بفرّغ محاضراتك وأرجّعلك النص جاهز للمذاكرة.
 
           ابعت أو حوّل المحاضرة، وبعد ما توصلك هسألك عايز النتيجة إزاي."
-          CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"},{"command":"status","description":"حالة طلباتك"},{"command":"cancel","description":"تلغي آخر طلب"}]}'
+          CMDS='{"commands":[{"command":"start","description":"ابدأ من هنا"},{"command":"help","description":"مساعدة سريعة"},{"command":"cancel","description":"تلغي آخر طلب"}]}'
 
           echo "== setMyShortDescription"
           curl -s -X POST "$API/setMyShortDescription" --data-urlencode "short_description=$SHORT" | jq -c '{ok, description}'
