@@ -57,6 +57,29 @@ async function call(env, method, body) {
   return res.ok;
 }
 
+// The five design cards, sent once to every new user as a single album.
+const GALLERY = [
+  "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/01-hero.png",
+  "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/02-chat.png",
+  "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/03-before-after.png",
+  "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/04-typo.png",
+  "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/05-formats.png",
+];
+
+// One album per user, ever. The KV flag is written only after Telegram accepts
+// the album, so a failed send is retried on that user's next /start instead of
+// being lost for good.
+async function sendGallery(env, chatId) {
+  const key = `gallery:${chatId}`;
+  if (await env.QATR_KV.get(key)) return true;
+  const media = GALLERY.map((url, i) => (i === 0
+    ? { type: "photo", media: url, caption: "قَطْر — شكل الشغل معاك خطوة بخطوة 🚆" }
+    : { type: "photo", media: url }));
+  const ok = await call(env, "sendMediaGroup", { chat_id: chatId, media });
+  if (ok) await env.QATR_KV.put(key, new Date().toISOString());
+  return ok;
+}
+
 const FORMATS = { pdf: "PDF", docx: "Word", txt: "نص TXT", srt: "ترجمة SRT" };
 
 function formatKeyboard(jobId) {
@@ -238,6 +261,7 @@ async function handle(env, message) {
       const pick = REPEAT_QUIPS[(message.message_id || 0) % REPEAT_QUIPS.length];
       await send(env, chatId, `${pick}\n\nابعت تسجيل المحاضرة وأنا أرجّعلك النص وWord وSRT وPDF. /help لو محتاج تفاصيل.`);
     }
+    await sendGallery(env, chatId);
     return;
   }
   if (text.startsWith("/status")) {
