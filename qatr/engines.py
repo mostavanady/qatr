@@ -136,10 +136,13 @@ TRANSCRIBE_HINT = (
     "Write it as readable study text, not as a literal transcript: connected sentences, correct "
     "spelling, no spoken filler (\"يعني\" / \"آه\" / \"طيب\" / \"خلاص\"), no repeated words, no "
     "broken sentences. Keep the lecturer's order and his meaning exactly.\n"
-    "Every word the lecturer says in English - a term, a test, a drug, a device, a score - "
-    "must be written in LATIN letters, spelled correctly: \"measure\", not \"ميجر\"; "
-    "\"peripheral arterial disease\", not \"البريفيريال ارتريال ديزيز\". "
-    "Writing an English word in Arabic letters is an error. Arabic stays Arabic.\n"
+    "Keep the Arabic Egyptian exactly as he said it - never turn it into formal Arabic and never "
+    "change his wording; the only work on the Arabic is dropping filler, fixing spelling and "
+    "joining broken sentences.\n"
+    "Every English word - a term, a test, a drug, a device, a score - must be written in LATIN "
+    "letters, spelled correctly: \"measure\", not \"ميجر\"; \"peripheral arterial disease\", not "
+    "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin as it is. "
+    "Writing an English word in Arabic letters is an error.\n"
     "Return the text only."
 )
 
