@@ -129,6 +129,39 @@ def leftovers(text: str, known: list[str] | None) -> list[str]:
     return found
 
 
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str, list[tuple[str, str]]]:
+    """Replace an Arabic-script word that is unmistakably one known term.
+
+    Deterministic and conservative: it only fires on a single word that sounds
+    like one known term far better than anything else, so ordinary Arabic words
+    are left alone.
+    """
+    applied: list[tuple[str, str]] = []
+    terms = [(term, _letters(term)) for term in known or []]
+    for word in dict.fromkeys(re.findall(r"[\u0600-\u06ff]{5,}", text)):
+        skeleton = phonetic(word)
+        if len(skeleton) < 5:
+            continue
+        best, best_score, second = None, 0.0, 0.0
+        for term, letters in terms:
+            if len(letters) < 4:
+                continue
+            score = difflib.SequenceMatcher(None, skeleton, letters).ratio()
+            if score > best_score:
+                best, second = term, best_score
+                best_score = score
+            elif score > second:
+                second = score
+        if best and best_score >= threshold and best_score - second >= 0.08:
+            text = text.replace(word, best)
+            applied.append((word, best))
+    return text, applied
+
+
 def repair(text: str, cfg, client=None,
            known: list[str] | None = None) -> tuple[str, list[tuple[str, str]]]:
     """Sentence-level pass with the strong model, then a verification retry."""
@@ -167,4 +200,8 @@ def repair(text: str, cfg, client=None,
                 out, applied = out2, applied + applied2
         except Exception:
             pass
+
+    # Last, deterministic sweep for single words that cannot be anything else.
+    out, auto = auto_fix(out, known or [])
+    applied += auto
     return out, applied
