@@ -1,5 +1,13 @@
 """Put English scientific terms back into Latin letters.
 
+log = logging.getLogger(__name__)
+
+
+def _looks_like_quota(message: str) -> bool:
+    low = (message or "").lower()
+    return any(word in low for word in ("429", "resource_exhausted", "quota",
+                                        "rate limit", "too many requests"))
+
 The transcriber has no developer-instruction channel, so it sometimes writes a
 term the lecturer said in English with Arabic letters ("الامبينجمنت سندروم").
 This module asks a small text model to *find* such fragments, then applies the
@@ -12,14 +20,6 @@ import difflib
 import logging
 import json
 import re
-
-log = logging.getLogger(__name__)
-
-
-def _looks_like_quota(message: str) -> bool:
-    low = (message or "").lower()
-    return any(word in low for word in ("429", "resource_exhausted", "quota",
-                                        "rate limit", "too many requests"))
 
 _LETTERS = {
     "ا": "a", "أ": "a", "إ": "a", "آ": "a", "ب": "b", "ت": "t", "ث": "th", "ج": "j",
@@ -240,13 +240,6 @@ def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str,
 # does that - it is the last safety net for words already seen slipping
 # through, matched as whole words only so real Arabic is never touched.
 HINTS: dict[str, str] = {
-    "ديزيز": "disease", "ديسيز": "disease", "ارتريال": "arterial", "آرتريال": "arterial",
-    "بريفيريال": "peripheral", "بيرفيرال": "peripheral",
-    "كوزيس": "causes", "إيدج": "age", "ايدج": "age", "ديفينشن": "definition",
-    "سينوس": "venous", "فينوس": "venous", "انصفيشنسي": "insufficiency",
-    "انصفيشنسى": "insufficiency", "كومبريشن": "compression", "نيوماتيك": "pneumatic",
-    "اكسرسايز": "exercise", "ترينينج": "training", "ماكروفاج": "macrophage",
-    "انفلاميشن": "inflammation",
     "التست": "test", "تست": "test", "تست،": "test,",
     "انفلاماتوري": "inflammatory", "إنفلاماتوري": "inflammatory",
     "الانفلاماتوري": "inflammatory", "الإنفلاماتوري": "inflammatory",
@@ -273,13 +266,6 @@ HINTS: dict[str, str] = {
     "ثيرابي؟": "therapy?", "انفلاماتوري؟": "inflammatory?",
     "إنفلاماتوري؟": "inflammatory?", "ستاندنج؟": "standing?",
 }
-
-
-_BASE = {k: v for k, v in HINTS.items()
-         if re.match(r"^[\u0600-\u06ff]+$", k) and not k.startswith(("ال", "و"))}
-AL_HINTS = {"ال" + k: v for k, v in _BASE.items()}
-AL_HINTS.update({"وال" + k: "و " + v for k, v in _BASE.items()})
-HINTS.update(AL_HINTS)
 
 
 def hints_pass(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -459,12 +445,12 @@ Return only the corrected text, with no explanation and no markdown."""
 
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """Terms first, cleaning second, each with a guard in code.
+    """One model call cleans the whole lecture and writes its English in Latin.
 
-    1. One model call reads the whole lecture and returns the pairs to fix;
-       applying them cannot delete or reword anything else.
-    2. A separate cleaning pass may remove filler, but only if it keeps every
-       sentence, keeps the Latin share and stays within 10% of the word count.
+    Two guards run in code before the model's text is accepted: the word count
+    may not move more than 3%, and the share of Latin words may not fall - a
+    model that answers in Arabic-only would empty the document of exactly the
+    terms it is meant to fix, so its answer is thrown away.
     """
     if not text.strip():
         return text, [], {}
@@ -481,164 +467,49 @@ def repair_lecture(text: str, cfg, client=None,
     models = [m for m in (model, cfg.summary_model) if m]
     provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
 
-    pairs: list[tuple[str, str]] = []
+    pieces = windows(text, 55000)[:2]
+    corrected: list[str] = []
     calls = {"gemini": 0, "cf": 0}
-    for piece in windows(text, 55000)[:2]:
+    for piece in pieces:
+        answer = ""
         if provider == "cf":
-            pairs.extend(_cloudflare_ask(cfg, PROMPT, piece))
+            _cloudflare_ask(cfg, REPAIR_FULL_PROMPT, piece)
             calls["cf"] += 1
-            continue
-        for name in models:
-            try:
-                pairs.extend(parse_terms(_ask(client, name, [PROMPT, piece])))
-                calls["gemini"] += 1
-                break
-            except Exception as exc:          # noqa: BLE001 - quota or a bad model
-                log.info("repair model %s failed: %s", name, str(exc)[:120])
-                continue
+        else:
+            for name in models:
+                try:
+                    answer = _ask(client, name, [REPAIR_FULL_PROMPT, piece])
+                    calls["gemini"] += 1
+                    break
+                except Exception as exc:      # noqa: BLE001 - quota or a bad model
+                    log.info("repair model %s failed: %s", name, str(exc)[:120])
+                    continue
+        corrected.append(answer.strip() or piece)
 
-    out, applied = apply(text, _merge(pairs), known)
-
-    clean_stats: dict = {}
-    out, filler = strip_filler(out)
-
-    if getattr(cfg, "stage2_clean", True):
-        try:
-            out, clean_stats = clean_lecture(out, cfg, client, models)
-        except Exception:                     # noqa: BLE001 - cleaning is optional
-            log.exception("cleaning pass failed")
-
-    out, hinted = hints_pass(out)
-    applied.extend(hinted)
-    out, repeats = dedupe_adjacent(out)
-    out, filler2 = strip_filler(out)
-    filler += filler2
-    out, rejoined = join_broken(out)
-    out, hinted2 = hints_pass(out)
-    applied.extend(hinted2)
-
+    candidate = " ".join(corrected).strip()
     before_words = len(text.split())
+    after_words = len(candidate.split())
+    drift = abs(after_words - before_words) / max(before_words, 1)
+    share_before, share_after = _latin_share(text), _latin_share(candidate)
+    rejected = (not candidate.strip()) or drift > 0.03 or share_after < share_before
+    if rejected:
+        log.warning("the model's text was rejected (words %.1f%% change, Latin %.1f%% -> %.1f%%)"
+                    " - keeping the original",
+                    drift * 100, share_before * 100, share_after * 100)
+        candidate = text
+    out, hinted = hints_pass(candidate)
+
     stats = {
-        **clean_stats,
-        "fixes": len(applied),
+        "fixes": len(hinted),
         "words_before": before_words,
         "words_after": len(out.split()),
-        "drift": round(abs(len(out.split()) - before_words) / max(before_words, 1), 4),
-        "latin_before": round(_latin_share(text), 4),
+        "drift": round(drift, 4),
+        "latin_before": round(share_before, 4),
         "latin_after": round(_latin_share(out), 4),
+        "rejected": rejected,
         "left": len(leftovers(out, known or [])),
-        "suspicious": suspicious_arabic(out)[:20],
-        "repeats_removed": repeats,
-        "rejoined": rejoined,
-        "filler_removed": filler,
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
     }
-    return out, applied, stats
-
-
-
-
-_LATIN_TOKEN = re.compile(r"[A-Za-z][A-Za-z'\-]*")
-_ARABIC_LETTER = re.compile(r"[\u0600-\u06ff]")
-
-
-def dedupe_adjacent(text: str) -> tuple[str, int]:
-    """Drop a word repeated back to back."""
-    tokens = text.split()
-    out: list[str] = []
-    removed = 0
-    for token in tokens:
-        if out and token.strip("،,.؟!") and token.lower() == out[-1].strip("،,.؟!").lower():
-            removed += 1
-            continue
-        out.append(token)
-    return " ".join(out), removed
-
-
-def join_broken(text: str) -> tuple[str, int]:
-    """Rejoin a one-letter Arabic prefix the transcriber split off."""
-    tokens = text.split()
-    out: list[str] = []
-    joined = 0
-    i = 0
-    prefixes = set("وفبلكأإ")
-    while i < len(tokens):
-        token = tokens[i]
-        if (len(token) == 1 and token in prefixes and i + 1 < len(tokens)
-                and _ARABIC_LETTER.match(tokens[i + 1] or "")):
-            out.append(token + tokens[i + 1])
-            joined += 1
-            i += 2
-            continue
-        out.append(token)
-        i += 1
-    return " ".join(out), joined
-
-
-_FILLER = {"يعني", "طيب", "خلاص", "آه", "أه", "ايه؟", "إيه؟", "امم", "أمم"}
-
-
-def strip_filler(text: str) -> tuple[str, int]:
-    """Drop spoken discourse markers that stand alone between clauses."""
-    parts = re.split(r"(?<=[،.؟!])\s+|\s+", text)
-    out: list[str] = []
-    dropped = 0
-    for part in parts:
-        if part.strip("،.؟!") in _FILLER:
-            dropped += 1
-            continue
-        out.append(part)
-    return " ".join(x for x in out if x), dropped
-
-
-def suspicious_arabic(text: str) -> list[str]:
-    """Arabic-script words that still look like a known English term."""
-    return leftovers(text, None)
-
-
-CLEAN_PROMPT = """Turn this Egyptian-Arabic lecture transcript into clean, readable study text, the way an
-editor would tidy a spoken lecture. Keep every fact, every example and every explanation - you may
-not summarise, shorten or drop information.
-
-What to do:
-(a) remove the spoken filler: "يعني", "طيب", "آه", "خلاص", "ايه؟", repeated words, false starts;
-(b) fix spelling and broken words, and finish a sentence that was cut off;
-(c) write every word the lecturer said in English in Latin letters, spelled correctly
-    ("measure", not "ميجر"; "disease", not "ديزيز"); never leave an English term in Arabic letters;
-(d) do not leave the same word twice in a row.
-
-Arabic stays Arabic and the order of ideas stays the same. Return only the text."""
-
-
-def _sentences(text: str) -> int:
-    return max(len([s for s in re.split(r"[.؟!]+", text) if s.strip()]), 1)
-
-
-def clean_lecture(text: str, cfg, client, models: list[str]) -> tuple[str, dict]:
-    """One cleaning pass that is rejected if it drops sentences or Latin terms."""
-    before_words = len(text.split())
-    share_before = _latin_share(text)
-    sentences_before = _sentences(text)
-    answer = ""
-    for name in models:
-        try:
-            answer = _ask(client, name, [CLEAN_PROMPT, text]) or ""
-            break
-        except Exception as exc:              # noqa: BLE001 - quota or a bad model
-            log.info("clean model %s failed: %s", name, str(exc)[:120])
-            continue
-    if not answer.strip():
-        return text, {"clean": "no answer"}
-
-    sentences_after = _sentences(answer)
-    share_after = _latin_share(answer)
-    drift = abs(len(answer.split()) - before_words) / max(before_words, 1)
-    ok = (sentences_after >= sentences_before * 0.95
-          and share_after >= share_before
-          and drift <= 0.10)
-    stats = {"clean": "accepted" if ok else "rejected", "clean_drift": round(drift, 4),
-             "clean_sentences": f"{sentences_before}->{sentences_after}",
-             "clean_latin": f"{share_before*100:.1f}%->{share_after*100:.1f}%"}
-    return (answer if ok else text), stats
+    return out, hinted, stats
