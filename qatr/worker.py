@@ -13,6 +13,7 @@ incomplete is never delivered as if it were whole.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -24,7 +25,7 @@ from .audio import (AudioError, detect_silences, extract_chunk, has_audio, is_qu
                     plan_chunks, probe_duration)
 from .config import Config
 from .engines import QuotaError
-from .formats import DocMeta, write_pdf, write_txt
+from .formats import DocMeta, _clock, write_pdf, write_txt
 from .stitch import dedupe_join
 from .telegram import Telegram, TelegramError
 from . import engines, termsfix
@@ -146,7 +147,8 @@ def _span_is_quiet(source: Path, start: float, length: float, work: Path, index:
 
 
 def _transcribe(cfg: Config, engine, source: Path, work: Path,
-                pieces: list[tuple[float, float]]) -> tuple[str, list[tuple[float, float]]]:
+                pieces: list[tuple[float, float]]) -> tuple[list[tuple[float, float, str]],
+                                                             list[tuple[float, float]]]:
     """Transcribe the pieces two at a time; the text comes back in lecture order.
 
     Two pieces in flight is the most the free tier allows: a five-minute piece is
@@ -161,7 +163,7 @@ def _transcribe(cfg: Config, engine, source: Path, work: Path,
     with ThreadPoolExecutor(max_workers=PIECES_IN_FLIGHT) as pool:
         results = dict(pool.map(one, ordered))
 
-    texts: list[str] = []
+    parts: list[tuple[float, float, str]] = []
     gaps: list[tuple[float, float]] = []
     for index, (start, length) in ordered:
         raw = results.get(index, "")
@@ -170,8 +172,47 @@ def _transcribe(cfg: Config, engine, source: Path, work: Path,
                 log.info("piece %d holds no sound - skipped, not a gap", index)
                 continue
             gaps.append((start, start + length))
-        texts.append(raw)
-    return dedupe_join(texts), gaps
+        parts.append((start, length, raw))
+    return parts, gaps
+
+
+def _trim_overlap(previous: str, text: str) -> str:
+    """Drop the words a piece repeats from the end of the one before it."""
+    if not previous:
+        return text
+    tail = previous.split()[-16:]
+    words = text.split()
+    norm = lambda word: word.strip("،.,!?؟")          # noqa: E731 - a tiny local helper
+    for size in range(min(16, len(tail), len(words)), 3, -1):
+        if [norm(w) for w in tail[-size:]] == [norm(w) for w in words[:size]]:
+            return " ".join(words[size:])
+    return text
+
+
+def _with_timecodes(parts: list[tuple[float, float, str]], every: float = 25.0) -> str:
+    """The transcript with a [mm:ss] mark about every 25 seconds, like a study transcript.
+
+    The model returns text per piece, not per second, so each sentence gets the time
+    its share of the piece's characters points to: close enough to find the place.
+    """
+    out: list[str] = []
+    previous = ""
+    for start, length, text in parts:
+        text = _trim_overlap(previous, text.strip())
+        previous = text
+        sentences = [x for x in re.split(r"(?<=[.!?؟])\s+", text) if x.strip()]
+        if not sentences:
+            continue
+        total = sum(len(x) for x in sentences) or 1
+        clock = start
+        mark = -every
+        for sentence in sentences:
+            if clock - mark >= every:
+                out.append(f"[{_clock(clock)}]")
+                mark = clock
+            out.append(sentence.strip())
+            clock += length * len(sentence) / total
+    return " ".join(out)
 
 
 def _where(gaps: list[tuple[float, float]]) -> str:
@@ -224,7 +265,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=45)
         engine = engine or _engine_for(cfg)
         started = time.time()
-        text, gaps = _transcribe(cfg, engine, source, work, pieces)
+        parts, gaps = _transcribe(cfg, engine, source, work, pieces)
+        text = _with_timecodes(parts)
         log.info("timing: transcription %.0fs for %d pieces", time.time() - started, len(pieces))
 
         if gaps:
@@ -234,11 +276,12 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         if not text.strip():
             return stop("empty transcript", MESSAGES["unclear"])
 
-        per_minute = len(text.split()) / max(duration / 60, 0.1)
+        words = len([w for w in text.split() if not w.startswith("[")])
+        per_minute = words / max(duration / 60, 0.1)
         if not FLOOR <= per_minute <= CEILING:
             return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
-        log.info("transcript: %s words, %.0f per minute", len(text.split()), per_minute)
+        log.info("transcript: %s words, %.0f per minute", words, per_minute)
         text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
         log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
                  terms_stats.get("terms"), terms_stats.get("latin_before"),
@@ -248,7 +291,7 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         if not title or title.lower() in ("voice", "lecture", "audio", "video", "file"):
             title = f"محاضرة {date.today().isoformat()}"
         meta = DocMeta.now(title, duration, mode="verbatim",
-                           model=getattr(engine, "name", cfg.engine))
+                           model=getattr(engine, "name", cfg.engine), words=words)
         started = time.time()
         _deliver(work, meta, text, job, tg)
         log.info("timing: files %.0fs", time.time() - started)
