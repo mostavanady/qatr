@@ -40,7 +40,6 @@ MESSAGES = {
     ),
     "folder_link": "اللينك ده فولدر مش ملف. افتحه، دوس على المحاضرة نفسها، وابعتلي لينك الملف.",
     "link_too_big": "الملف اللي في اللينك كبير أوي عليّ دلوقتي 🙏",
-    "too_long": "التسجيل ده طويل أوي عليّ دلوقتي 🙏 قسّمه جزئين وابعتهم ورا بعض.",
     "working": "بفرّغ… الجزء {done} من {total}",
     "failed": (
         "حصلت مشكلة وأنا بفرّغ التسجيل، ومقدرتش أكمّله.\n"
@@ -160,11 +159,6 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return "failed"
 
         duration = probe_duration(source)
-        if duration > cfg.max_minutes * 60 + 10:
-            store.set_status(job["id"], "failed", error="too long")
-            say(MESSAGES["too_long"].format(minutes=duration / 60, limit=cfg.max_minutes))
-            return "failed"
-
         silences = detect_silences(source)
         pieces = plan_chunks(duration, cfg.chunk_seconds, silences)
         engine = engine or _engine_for(cfg)
