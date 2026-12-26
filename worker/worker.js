@@ -42,33 +42,6 @@ async function call(env, method, body) {
  return res.ok;
 }
 
-// The five design cards, sent once to every new user as a single album.
-const GALLERY = [
- "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/01-hero.png",
- "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/02-chat.png",
- "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/03-before-after.png",
- "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/04-typo.png",
- "https://raw.githubusercontent.com/mostavanady/qatr/main/assets/gallery/05-formats.png",
-];
-
-// One album per user, ever. The KV flag is written only after Telegram accepts
-// the album, so a failed send is retried on that user's next /start instead of
-// being lost for good.
-async function sendGallery(env, chatId) {
- const key = `gallery:${chatId}`;
- if (await env.QATR_KV.get(key)) return true;
- const media = GALLERY.map((url, i) => (i === 0
- ? { type: "photo", media: url, caption: "قَطْر — شكل الشغل معاك خطوة بخطوة " }
- : { type: "photo", media: url }));
- const ok = await call(env, "sendMediaGroup", { chat_id: chatId, media });
- if (ok) {
- await env.QATR_KV.put(key, new Date().toISOString());
- } else {
- console.log("gallery failed for", chatId); // stays unset, retried on the next /start
- }
- return ok;
-}
-
 const FORMATS = { pdf: "PDF", docx: "Word", txt: "نص TXT", srt: "ترجمة SRT" };
 
 function formatKeyboard(jobId) {
@@ -188,30 +161,6 @@ async function gate(env, chatId) {
  return null;
 }
 
-// A plain wait estimate: the recordings already ahead of this one, at the
-// measured run time of a lecture (about 11 minutes), plus this one's own turn.
-async function queueAhead(env, job) {
- const keys = [...await listKeys(env, "job:pending:"), ...await listKeys(env, "job:running:")];
- let ahead = 0;
- for (const key of keys) {
- const other = JSON.parse((await env.QATR_KV.get(key)) || "null");
- if (!other || other.id === job.id) continue;
- if ((other.created_at || "") < (job.created_at || "")) ahead += 1;
- }
- return ahead;
-}
-
-// A number only when the queue is genuinely long, and then only a coarse word:
-// twenty recordings run at once, so a wait is measured in waves of about twelve
-// minutes (the measured run time of a lecture), never in a precise figure.
-function waitLine(ahead) {
- if (ahead <= 0) return "هبدأ فيه وأبعتهولك أول ما يخلص.";
- if (ahead < 10) return "فيه ناس قبلك، هياخد وقت أطول شوية — هبعتلك أول ما يخلص.";
- const minutes = Math.ceil(ahead / 20) * 12;
- const bucket = minutes <= 15 ? "ربع ساعة" : minutes <= 35 ? "نص ساعة" : "ساعة";
- return `فيه زحمة دلوقتي، هياخد حوالي ${bucket}.`;
-}
-
 async function keyFor(env, prefix, jobId) {
  for (const name of await listKeys(env, prefix)) {
  if (name.endsWith(`:${jobId}`)) return name;
@@ -270,8 +219,7 @@ async function handleCallback(env, query) {
 
  await call(env, "answerCallbackQuery", { callback_query_id: query.id, text: "تمام " });
  if (messageId) await call(env, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId });
- const ahead = await queueAhead(env, job);
- await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. ${waitLine(ahead)}`);
+ await send(env, chatId, `تمام، هجهزلك ${FORMATS[fmt]}. هبدأ فيه وأبعتهولك أول ما يخلص.`);
 
  if (!(await dispatch(env, job))) {
  const pendingKey = await keyFor(env, "job:pending:", jobId);
@@ -293,7 +241,6 @@ async function handle(env, message) {
  if (text.startsWith("/start")) {
  await bumpStarts(env, chatId);
  await send(env, chatId, welcome());
- await sendGallery(env, chatId);
  return;
  }
  if (text.startsWith("/cancel")) {
