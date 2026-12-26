@@ -167,9 +167,8 @@ def main(argv: list[str] | None = None) -> int:
                 chunk = Path(tmp) / f"c{index}.mp3"
                 extract_chunk(source, start, length, chunk)
                 raw = engine.transcribe(chunk, length, vocab.english)
-                rewritten, _ = vocab.rewrite(raw)
-                texts.append(rewritten)
-                timed.append((start, start + length, rewritten))
+                texts.append(raw)
+                timed.append((start, start + length, raw))
         from .stitch import dedupe_join
 
         text = dedupe_join(texts)
