@@ -206,7 +206,7 @@ async function handleCallback(env, query) {
   if (!(await dispatch(env, job))) {
     const pendingKey = await keyFor(env, "job:pending:", jobId);
     if (pendingKey) await env.QATR_KV.delete(pendingKey);
-    await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت الملف تاني بعد لحظة 🙏");
+    await send(env, chatId, "مش قادر أبدأ التفريغ دلوقتي 🙏 جرّب تاني بعد شوية.");
   }
 }
 
