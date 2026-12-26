@@ -86,9 +86,18 @@ class KVStore:
         self._put(f"job:pending:{job['created_at']}:{job['id']}", job)
         return job["id"]
 
-    def claim_next(self) -> dict | None:
+    def claim_next(self, min_age_seconds: int = 0) -> dict | None:
+        """Oldest pending job. `min_age_seconds` skips a job a dispatch is already starting."""
+        cutoff = datetime.now(timezone.utc).timestamp() - min_age_seconds
         for key in self._keys("job:pending:"):
             job = self._get(key)
+            if min_age_seconds:
+                try:
+                    created = datetime.strptime(job.get("created_at", ""), "%Y-%m-%dT%H:%M:%SZ")
+                    if created.replace(tzinfo=timezone.utc).timestamp() > cutoff:
+                        continue
+                except (TypeError, ValueError):
+                    pass
             self._delete(key)
             if not job:
                 continue
