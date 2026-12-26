@@ -1,5 +1,7 @@
 """Put English scientific terms back into Latin letters.
 
+log = logging.getLogger(__name__)
+
 The transcriber has no developer-instruction channel, so it sometimes writes a
 term the lecturer said in English with Arabic letters ("الامبينجمنت سندروم").
 This module asks a small text model to *find* such fragments, then applies the
@@ -9,6 +11,7 @@ rendering of the English term. Anything else in the transcript is untouched.
 from __future__ import annotations
 
 import difflib
+import logging
 import json
 import re
 
