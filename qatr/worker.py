@@ -96,12 +96,18 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
     """Run one claimed job. Returns the final status."""
     tg = tg or Telegram(cfg.bot_token)
     chat_id = job["chat_id"]
+    Path(cfg.work_dir).mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f"qatr-{job['id'][:8]}-", dir=str(cfg.work_dir)))
     status_message = job.get("message_id")
 
     def say(text: str) -> None:
+        # The user's own message cannot be edited by a bot; a failed status edit
+        # must never take the job down with it.
         if status_message:
-            tg.edit_message(chat_id, status_message, text)
+            try:
+                tg.edit_message(chat_id, status_message, text)
+            except Exception:            # noqa: BLE001
+                log.debug("status edit skipped", exc_info=True)
 
     try:
         source = work / f"source{Path(job.get('file_name') or 'audio.m4a').suffix or '.m4a'}"
