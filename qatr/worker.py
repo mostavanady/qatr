@@ -45,6 +45,19 @@ ATTEMPTS = 4               # tries per piece before it is split
 SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
+def _engine_for(cfg: Config):
+    """The transcription engine this deployment uses."""
+    if cfg.engine == "groq":
+        return engines.GroqEngine(cfg, cfg.groq_api_key)
+    return engines.GeminiEngine(cfg, cfg.gemini_api_key)
+
+
+def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
+    """Download the recording Telegram is holding for this job."""
+    file_path, _size = tg.get_file(job["file_id"])
+    return tg.download(file_path, dest)
+
+
 def _rate(text: str, seconds: float) -> float:
     """Words per minute of speech."""
     return len(text.split()) / max(seconds / 60, 0.1)
