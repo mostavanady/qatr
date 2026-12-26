@@ -412,16 +412,25 @@ def _ask_with_fallback(cfg, client, models, prompt: str, text: str) -> tuple[lis
     return _cloudflare_ask(cfg, prompt, text), "cf"
 
 
+REPAIR_FULL_PROMPT = """You are an expert in Egyptian medical lectures and in the English terms they use.
+
+The text below is a transcript of a real Egyptian lecture. Some English terms were written in
+Arabic letters. Read the whole text, understand it, and write every Arabic word that is really an
+English term in its correct English spelling.
+
+Keep the lecturer's Arabic exactly as it is: no rewording, no summarising, no deleting, no
+reordering, no cleaning up. Change nothing except those terms. Keep numbers as they are.
+
+Return only the corrected text, with no explanation and no markdown."""
+
+
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """Repair the terms of a whole lecture in ONE model call.
+    """One model call reads the whole lecture and rewrites only the English terms.
 
-    The free tier allows 20 requests a day, so the lecture goes in whole: the
-    model returns the glossary of every term it finds (Arabic form and correct
-    English form), and applying that glossary IS the repair - the Arabic wording
-    is never touched because only those fragments are replaced. Verification is
-    programmatic: word count must not move more than 3%, and any glossary form
-    still in the text is retried by the hint pass.
+    No glossary is handed to the model: it reads and understands the text itself.
+    The only guard is in code - if the word count moves by more than 3%, the
+    model rewrote something it should not have, and its text is discarded.
     """
     if not text.strip():
         return text, [], {}
@@ -434,41 +443,49 @@ def repair_lecture(text: str, cfg, client=None,
         except Exception:
             return text, [], {}
 
-    provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
     model = getattr(cfg, "stage2_model", "") or getattr(cfg, "repair_model", "")
     models = [m for m in (model, cfg.summary_model) if m]
-    calls = {"gemini": 0, "cf": 0}
+    provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
 
     pieces = windows(text, 55000)[:2]
-    glossary: list[tuple[str, str]] = []
+    corrected: list[str] = []
+    calls = {"gemini": 0, "cf": 0}
     for piece in pieces:
+        answer = ""
         if provider == "cf":
-            pairs = _cloudflare_ask(cfg, PROMPT, piece)
+            _cloudflare_ask(cfg, REPAIR_FULL_PROMPT, piece)
             calls["cf"] += 1
         else:
-            pairs, used = _ask_with_fallback(cfg, client, models, PROMPT, piece)
-            calls[used] += 1
-        glossary.extend(pairs)
-    glossary = _merge(glossary)
+            for name in models:
+                try:
+                    answer = _ask(client, name, [REPAIR_FULL_PROMPT, piece])
+                    calls["gemini"] += 1
+                    break
+                except Exception as exc:   # noqa: BLE001 - quota or a bad model
+                    log.info("repair model %s failed: %s", name, str(exc)[:120])
+                    continue
+        corrected.append(answer.strip() or piece)
 
-    out, applied = apply(text, glossary, known)
-    out, hinted = hints_pass(out)
-    applied.extend(hinted)
-
+    candidate = " ".join(corrected).strip()
     before_words = len(text.split())
-    drift = abs(len(out.split()) - before_words) / max(before_words, 1)
+    after_words = len(candidate.split())
+    drift = abs(after_words - before_words) / max(before_words, 1)
+    rejected = drift > 0.03 or not candidate.strip()
+    if rejected:
+        log.warning("the model's text moved the word count by %.1f%% (%s -> %s) - keeping the original",
+                    drift * 100, before_words, after_words)
+        candidate = text
+    out, hinted = hints_pass(candidate)
+
     stats = {
-        "glossary": len(glossary),
-        "fixes": len(applied),
+        "fixes": len(hinted),
         "words_before": before_words,
         "words_after": len(out.split()),
         "drift": round(drift, 4),
+        "rejected": rejected,
         "left": len(leftovers(out, known or [])),
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
     }
-    if drift > 0.03:
-        log.warning("verification: word count moved %.1f%% (%s -> %s)",
-                    drift * 100, before_words, len(out.split()))
-    return out, applied, stats
+    return out, hinted, stats
