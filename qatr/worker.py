@@ -224,9 +224,11 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             text, fixes, stats = latinize.repair_lecture(text, cfg, known=terms)
             log.info("coverage: %s words over %.1f speaking minutes = %.0f words per speaking minute",
                      len(text.split()), speech / 60, len(text.split()) / (speech / 60))
-            log.info("repair: glossary %s, fixes %s, words %s -> %s, drift %.2f%%, left %s",
+            log.info("repair: glossary %s, fixes %s, words %s -> %s, drift %.2f%%, left %s, "
+                     "calls gemini %s / cf %s",
                      stats.get("glossary"), stats.get("fixes"), stats.get("words_before"),
-                     stats.get("words_after"), 100 * stats.get("drift", 0), stats.get("left"))
+                     stats.get("words_after"), 100 * stats.get("drift", 0), stats.get("left"),
+                     stats.get("calls_gemini"), stats.get("calls_cf"))
             # keep the per-part timings but show the repaired text in the PDF and SRT:
             # split the repaired lecture back along the original part lengths
             sizes = [max(len(piece), 1) for piece in texts]
