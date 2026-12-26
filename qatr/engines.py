@@ -424,3 +424,36 @@ def transcribe_with_cf(cfg, path, seconds: float) -> str:
     except Exception:                     # noqa: BLE001 - a fallback must never fail a job
         log.exception("cloudflare whisper failed")
         return ""
+
+
+def transcribe_with_model(cfg, path, seconds: float, model: str = "") -> str:
+    """Read one slice with a different Gemini model, for when the main one returns nothing.
+
+    Same key, same free tier, no new account: a lite model still hears audio, and
+    a second opinion on a slice beats losing the minute altogether.
+    """
+    from google import genai
+    from google.genai import types
+
+    key = getattr(cfg, "gemini_api_key", "") or ""
+    if not key:
+        return ""
+    name = model or getattr(cfg, "summary_model", "") or "gemini-3.5-flash-lite"
+    try:
+        client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
+        uploaded = client.files.upload(file=str(path), config={"mime_type": "audio/mp3"})
+        try:
+            response = client.models.generate_content(
+                model=name,
+                contents=[uploaded, types.Part(text=TRANSCRIBE_HINT)],
+                config=types.GenerateContentConfig(max_output_tokens=32768),
+            )
+        finally:
+            try:
+                client.files.delete(name=uploaded.name)
+            except Exception:             # noqa: BLE001
+                pass
+        return (getattr(response, "text", "") or "").strip()
+    except Exception:                     # noqa: BLE001 - a fallback must never fail a job
+        log.exception("second-model transcription failed")
+        return ""
