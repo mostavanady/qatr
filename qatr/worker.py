@@ -41,10 +41,11 @@ MESSAGES = {
 }
 
 FLOOR = 40                 # below this a piece carries no usable speech
+WHOLE_MIN, WHOLE_MAX = 60, 150   # the whole lecture, words per minute
 TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
 CEILING = 220              # above this the answer ran away
-ATTEMPTS = 2               # tries per piece before it is split
-PIECES_IN_FLIGHT = 2       # pieces read at the same time, inside the token budget
+ATTEMPTS = 1               # one request per piece: the retry only happens when the result is off
+PIECES_IN_FLIGHT = 1       # a half-hour piece is 45,000 tokens: one at a time fits the budget
 SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
@@ -278,8 +279,15 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
         words = len([w for w in text.split() if not w.startswith("[")])
         per_minute = words / max(duration / 60, 0.1)
-        if not FLOOR <= per_minute <= CEILING:
-            return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
+        if not WHOLE_MIN <= per_minute <= WHOLE_MAX:
+            log.warning("the lecture came back at %.0f words per minute - reading it once more",
+                        per_minute)
+            parts, gaps = _transcribe(cfg, engine, source, work, pieces)
+            text = _with_timecodes(parts)
+            words = len([x for x in text.split() if not x.startswith("[")])
+            per_minute = words / max(duration / 60, 0.1)
+            if not WHOLE_MIN <= per_minute <= WHOLE_MAX:
+                return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
         text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
