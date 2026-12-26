@@ -45,7 +45,7 @@ WHOLE_MIN, WHOLE_MAX = 60, 150   # the whole lecture, words per minute
 TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
 CEILING = 220              # above this the answer ran away
 ATTEMPTS = 1               # one request per piece: the retry only happens when the result is off
-PIECES_IN_FLIGHT = 1       # one piece at a time: no burst, no rate-limit pauses
+PIECES_IN_FLIGHT = 3       # three nine-minute pieces are 40,000 tokens a minute, inside the budget
 SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
