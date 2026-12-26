@@ -383,3 +383,29 @@ class MockEngine:
             "الـ tendon بيمر تحت الـ acromion، وأي impingement بيأثر على الـ abduction. "
             "الاختبار الأول هو الـ painful arc بين 60 و120 درجة."
         )
+
+
+def transcribe_with_cf(cfg, path, seconds: float) -> str:
+    """A second engine for a slice the Gemini transcriber keeps returning empty."""
+    token = getattr(cfg, "cf_api_token", "") or ""
+    account = getattr(cfg, "cf_account_id", "") or ""
+    if not token or not account:
+        return ""
+    try:
+        import requests as _requests
+
+        with open(path, "rb") as handle:
+            response = _requests.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{account}"
+                "/ai/run/@cf/openai/whisper-large-v3-turbo",
+                headers={"Authorization": f"Bearer {token}"},
+                files={"file": (path.name, handle, "audio/mpeg")},
+                timeout=300,
+            )
+        if response.status_code != 200:
+            log.info("cloudflare whisper: %s", response.status_code)
+            return ""
+        return ((response.json().get("result") or {}).get("text") or "").strip()
+    except Exception:                     # noqa: BLE001 - a fallback must never fail a job
+        log.exception("cloudflare whisper failed")
+        return ""
