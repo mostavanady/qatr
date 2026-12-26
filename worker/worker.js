@@ -79,19 +79,13 @@ async function bumpStarts(env, chatId) {
   return next;
 }
 
-async function listKeys(env, prefix, limit = 50) {
+async function listKeys(env, prefix, limit = 100) {
   const out = [];
   let cursor;
   do {
-    const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/storage/kv/namespaces/${env.QATR_KV_ID}/keys`);
-    url.searchParams.set("prefix", prefix);
-    url.searchParams.set("limit", String(limit));
-    if (cursor) url.searchParams.set("cursor", cursor);
-    const res = await fetch(url, { headers: { authorization: `Bearer ${env.CF_API_TOKEN}` } });
-    if (!res.ok) break;
-    const body = await res.json();
-    for (const k of body.result || []) out.push(k.name);
-    cursor = body.result_info && body.result_info.cursor;
+    const page = await env.QATR_KV.list({ prefix, limit: 100, cursor });
+    for (const key of page.keys || []) out.push(key.name);
+    cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor && out.length < limit);
   return out;
 }
@@ -172,9 +166,12 @@ async function handle(env, message) {
       file_id: media.file_id, file_name: media.file_name, file_size: media.file_size,
       source_url: null, message_id: message.message_id, created_at: nowIso(),
     };
-    await enqueue(env, job);
+    const mediaKey = await enqueue(env, job);
     await send(env, chatId, "استلمت التسجيل ✅ بدأت أفرّغه حالًا، وهبعتلك الملفات هنا أول ما يخلص.");
-    await dispatch(env, job);
+    if (!(await dispatch(env, job))) {
+      await env.QATR_KV.delete(mediaKey);
+      await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت الملف تاني بعد لحظة 🙏");
+    }
     return;
   }
 
@@ -185,9 +182,12 @@ async function handle(env, message) {
       file_id: null, file_name: "lecture", file_size: null,
       source_url: text, message_id: message.message_id, created_at: nowIso(),
     };
-    await enqueue(env, job);
+    const urlKey = await enqueue(env, job);
     await send(env, chatId, "استلمت اللينك ✅ بدأت أفرّغه حالًا، وهبعتلك الملفات هنا أول ما يخلص.");
-    await dispatch(env, job);
+    if (!(await dispatch(env, job))) {
+      await env.QATR_KV.delete(urlKey);
+      await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت اللينك تاني بعد لحظة 🙏");
+    }
     return;
   }
 
