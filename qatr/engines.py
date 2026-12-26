@@ -9,6 +9,7 @@ it is only used when explicitly selected or when no Gemini key is set.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -19,6 +20,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .config import Config
+
+log = logging.getLogger(__name__)
 
 
 class TranscribeError(RuntimeError):
