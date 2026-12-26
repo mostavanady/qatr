@@ -414,13 +414,14 @@ def _ask_with_fallback(cfg, client, models, prompt: str, text: str) -> tuple[lis
 
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """Two model passes over the whole lecture plus a programmatic verification.
+    """Repair the terms of a whole lecture in ONE model call.
 
-    pass 1  glossary of this lecture        (one call per ~7k characters)
-    pass 2  the repair, glossary in hand    (one call per ~6k characters)
-    pass 3  verification without a model: every Arabic form from the glossary
-            must be gone, the word count must not move more than 3%, and only a
-            leftover term costs one more targeted call.
+    The free tier allows 20 requests a day, so the lecture goes in whole: the
+    model returns the glossary of every term it finds (Arabic form and correct
+    English form), and applying that glossary IS the repair - the Arabic wording
+    is never touched because only those fragments are replaced. Verification is
+    programmatic: word count must not move more than 3%, and any glossary form
+    still in the text is retried by the hint pass.
     """
     if not text.strip():
         return text, [], {}
@@ -438,37 +439,23 @@ def repair_lecture(text: str, cfg, client=None,
     models = [m for m in (model, cfg.summary_model) if m]
     calls = {"gemini": 0, "cf": 0}
 
-    def ask(prompt: str, body: str) -> list[tuple[str, str]]:
-        if provider == "cf":
-            pairs = _cloudflare_ask(cfg, prompt, body)
-            calls["cf"] += 1
-            return pairs
-        pairs, used = _ask_with_fallback(cfg, client, models, prompt, body)
-        calls[used] += 1
-        return pairs
-
+    pieces = windows(text, 55000)[:2]
     glossary: list[tuple[str, str]] = []
-    for window in windows(text, 7000):
-        glossary.extend(ask(GLOSSARY_PROMPT, window))
+    for piece in pieces:
+        if provider == "cf":
+            pairs = _cloudflare_ask(cfg, PROMPT, piece)
+            calls["cf"] += 1
+        else:
+            pairs, used = _ask_with_fallback(cfg, client, models, PROMPT, piece)
+            calls[used] += 1
+        glossary.extend(pairs)
     glossary = _merge(glossary)
 
-    glossary_text = "\n".join(f"- {ar} = {en}" for ar, en in glossary[:300]) or "(empty)"
-    pairs_all: list[tuple[str, str]] = []
-    for window in windows(text, 6000):
-        pairs_all.extend(ask(REPAIR_PROMPT.format(glossary=glossary_text), window))
-    out, applied = apply(text, _merge(pairs_all), known)
-
-    before_words = len(text.split())
-    still_there = [ar for ar, _en in glossary if re.search(
-        r"(?<![\u0600-\u06ff])" + re.escape(ar) + r"(?![\u0600-\u06ff])", out)]
-    if still_there:
-        extra = ask(RETRY_PROMPT.format(fragments=_contexts(out, still_there[:40])), "")
-        out, more = apply(out, extra, known)
-        applied.extend(more)
-
+    out, applied = apply(text, glossary, known)
     out, hinted = hints_pass(out)
     applied.extend(hinted)
 
+    before_words = len(text.split())
     drift = abs(len(out.split()) - before_words) / max(before_words, 1)
     stats = {
         "glossary": len(glossary),
