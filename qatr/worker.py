@@ -47,7 +47,7 @@ MESSAGES = {
         "ابعت الملف تاني وأنا هحاول من جديد — ولو اتكرر قولي وأنا أشوف السبب."
     ),
     "no_audio": "الملف ده مفيهوش صوت.",
-    "quota": "الحصة خلصت النهاردة 🙏\nجرّب تاني بعد نص الليل.",
+    "quota": "في ضغط على البوت دلوقتي 🙏 استنى شوية وجرّب تاني",
     "download_failed": "مش عارف أنزّل الملف من تليجرام. ابعته تاني.",
 }
 
@@ -221,7 +221,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             written.append((write_pdf(work / "transcript.pdf", meta, sections), "PDF"))
 
         for path, caption in written:
-            tg.send_document(chat_id, path, caption=caption)
+            # the file arrives named after the lecture, not "transcript"
+            tg.send_document(chat_id, path, filename=f"{title}{path.suffix}", caption=caption)
 
         store.set_status(job["id"], "done", duration=duration)
         return "done"
