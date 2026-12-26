@@ -23,6 +23,15 @@ def _cfg() -> Config:
     return Config.from_env()
 
 
+VALID_FORMATS = ("pdf", "docx", "txt", "srt")
+
+
+def formats_for(job: dict) -> tuple[str, ...] | None:
+    """The single format he picked with the buttons, or None to keep the default."""
+    chosen = (job.get("fmt") or "").strip().lower()
+    return (chosen,) if chosen in VALID_FORMATS else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="qatr", description=f"{DISPLAY_NAME} - Arabic lecture transcription")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -93,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "job":
             job = json.loads(Path(args.payload_file).read_text(encoding="utf-8"))
             job.setdefault("created_at", "")
+            chosen = formats_for(job)
+            if chosen:
+                cfg.output_formats = chosen        # send only what he asked for
             store.set_status(job["id"], "running")
             process_job(cfg, store, job, tg=tg, engine=engine)
             processed = 1
