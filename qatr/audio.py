@@ -109,7 +109,8 @@ def is_quiet(path: Path, threshold_db: float = -45.0) -> bool:
     """True when a piece holds no real sound: room tone, a pause, a dead stretch."""
     result = _run(["ffmpeg", "-v", "info", "-i", str(path), "-af", "volumedetect",
                    "-f", "null", "-"])
-    text = (result.stderr or b"").decode("utf-8", "replace")
+    err = result.stderr or ""
+    text = err if isinstance(err, str) else err.decode("utf-8", "replace")
     for line in text.splitlines():
         if "mean_volume:" in line:
             try:
