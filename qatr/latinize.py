@@ -133,6 +133,19 @@ def _letters(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.lower())
 
 
+def _consonants(text: str) -> str:
+    """Consonant skeleton with the usual Arabic-to-Latin sound shifts.
+
+    "الامبينجمنت" and "impingement" both collapse to "mbnjmnt", which is what
+    makes the match work when the transliteration is loose.
+    """
+    lowered = text.lower()
+    for source, target in (("p", "b"), ("g", "j"), ("c", "k"), ("q", "k"),
+                           ("v", "f"), ("x", "ks"), ("th", "t"), ("dh", "d")):
+        lowered = lowered.replace(source, target)
+    return re.sub(r"[aeiouy]", "", re.sub(r"[^a-z]", "", lowered))
+
+
 def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str, list[tuple[str, str]]]:
     """Replace an Arabic-script word that is unmistakably one known term.
 
@@ -141,10 +154,16 @@ def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str,
     are left alone.
     """
     applied: list[tuple[str, str]] = []
-    terms = [(term, _letters(term)) for term in known or []]
+    # Match single words too: "الامبينجمنت" is the head of "impingement syndrome",
+    # and replacing it with just "impingement" is the faithful repair.
+    candidates: list[str] = []
+    for term in known or []:
+        candidates.append(term)
+        candidates.extend(word for word in re.split(r"[\s\-]+", term) if len(word) >= 4)
+    terms = [(term, _consonants(term)) for term in dict.fromkeys(candidates)]
     for word in dict.fromkeys(re.findall(r"[\u0600-\u06ff]{5,}", text)):
-        skeleton = phonetic(word)
-        if len(skeleton) < 5:
+        skeleton = _consonants(phonetic(word))
+        if len(skeleton) < 4:
             continue
         best, best_score, second = None, 0.0, 0.0
         for term, letters in terms:
