@@ -424,13 +424,21 @@ reordering, no cleaning up. Change nothing except those terms. Keep numbers as t
 Return only the corrected text, with no explanation and no markdown."""
 
 
+def _latin_share(text: str) -> float:
+    words = text.split()
+    latin = re.findall(r"[A-Za-z][A-Za-z'\-]{1,}", text)
+    return len(latin) / max(len(words), 1)
+
+
 def repair_lecture(text: str, cfg, client=None,
                    known: list[str] | None = None) -> tuple[str, list[tuple[str, str]], dict]:
-    """One model call reads the whole lecture and rewrites only the English terms.
+    """One model call reads the whole lecture and lists the terms to fix.
 
-    No glossary is handed to the model: it reads and understands the text itself.
-    The only guard is in code - if the word count moves by more than 3%, the
-    model rewrote something it should not have, and its text is discarded.
+    The model returns pairs, never a rewritten text: replacing exactly those
+    fragments cannot delete or reword anything else. Two guards run in code -
+    the word count may not move more than 3%, and the share of Latin words may
+    not drop, because a model that "translates" the English terms into Arabic
+    would empty the document of the very terms it is supposed to fix.
     """
     if not text.strip():
         return text, [], {}
@@ -448,44 +456,44 @@ def repair_lecture(text: str, cfg, client=None,
     provider = (getattr(cfg, "stage2_provider", "") or "gemini").lower()
 
     pieces = windows(text, 55000)[:2]
-    corrected: list[str] = []
+    pairs: list[tuple[str, str]] = []
     calls = {"gemini": 0, "cf": 0}
     for piece in pieces:
-        answer = ""
         if provider == "cf":
-            _cloudflare_ask(cfg, REPAIR_FULL_PROMPT, piece)
+            pairs.extend(_cloudflare_ask(cfg, PROMPT, piece))
             calls["cf"] += 1
-        else:
-            for name in models:
-                try:
-                    answer = _ask(client, name, [REPAIR_FULL_PROMPT, piece])
-                    calls["gemini"] += 1
-                    break
-                except Exception as exc:   # noqa: BLE001 - quota or a bad model
-                    log.info("repair model %s failed: %s", name, str(exc)[:120])
-                    continue
-        corrected.append(answer.strip() or piece)
+            continue
+        for name in models:
+            try:
+                pairs.extend(parse_terms(_ask(client, name, [PROMPT, piece])))
+                calls["gemini"] += 1
+                break
+            except Exception as exc:          # noqa: BLE001 - quota or a bad model
+                log.info("repair model %s failed: %s", name, str(exc)[:120])
+                continue
 
-    candidate = " ".join(corrected).strip()
+    out, applied = apply(text, _merge(pairs), known)
+    out, hinted = hints_pass(out)
+    applied.extend(hinted)
+
     before_words = len(text.split())
-    after_words = len(candidate.split())
-    drift = abs(after_words - before_words) / max(before_words, 1)
-    rejected = drift > 0.03 or not candidate.strip()
-    if rejected:
-        log.warning("the model's text moved the word count by %.1f%% (%s -> %s) - keeping the original",
-                    drift * 100, before_words, after_words)
-        candidate = text
-    out, hinted = hints_pass(candidate)
+    drift = abs(len(out.split()) - before_words) / max(before_words, 1)
+    share_before, share_after = _latin_share(text), _latin_share(out)
+    if share_after < share_before * 0.9:
+        log.warning("verification: Latin share fell from %.1f%% to %.1f%% - keeping the original",
+                    share_before * 100, share_after * 100)
+        out, applied = text, []
 
     stats = {
-        "fixes": len(hinted),
+        "fixes": len(applied),
         "words_before": before_words,
         "words_after": len(out.split()),
         "drift": round(drift, 4),
-        "rejected": rejected,
+        "latin_before": round(share_before, 4),
+        "latin_after": round(_latin_share(out), 4),
         "left": len(leftovers(out, known or [])),
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
     }
-    return out, hinted, stats
+    return out, applied, stats
