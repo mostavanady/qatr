@@ -195,10 +195,13 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
     try:
         source = work / "source.m4a"
+        started = time.time()
         try:
             _fetch_source(cfg, job, tg, source)
         except AudioError:
             return stop("download", MESSAGES["not_audio"])
+        log.info("timing: download %.0fs for %.1f MB", time.time() - started,
+                 source.stat().st_size / 1e6)
 
         if not has_audio(source):
             return stop("no audio stream", MESSAGES["not_audio"])
@@ -206,7 +209,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         duration = probe_duration(source)
         pieces = plan_chunks(duration, cfg.chunk_seconds, detect_silences(source), search=45)
         engine = engine or _engine_for(cfg)
+        started = time.time()
         text, gaps = _transcribe(cfg, engine, source, work, pieces)
+        log.info("timing: transcription %.0fs for %d pieces", time.time() - started, len(pieces))
 
         if gaps:
             return stop(f"gaps {gaps}", MESSAGES["gap"].format(where=_where(gaps)))
@@ -228,7 +233,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             title = f"محاضرة {date.today().isoformat()}"
         meta = DocMeta.now(title, duration, mode="verbatim",
                            model=getattr(engine, "name", cfg.engine))
+        started = time.time()
         _deliver(work, meta, text, job, tg)
+        log.info("timing: files %.0fs", time.time() - started)
         store.set_status(job["id"], "done", duration=duration)
         return "done"
 
