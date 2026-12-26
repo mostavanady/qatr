@@ -43,6 +43,7 @@ FLOOR = 40                 # below this a piece carries no usable speech
 TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
 CEILING = 220              # above this the answer ran away
 ATTEMPTS = 2               # tries per piece before it is split
+PIECES_IN_FLIGHT = 2       # pieces read at the same time, inside the token budget
 SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
@@ -146,11 +147,24 @@ def _span_is_quiet(source: Path, start: float, length: float, work: Path, index:
 
 def _transcribe(cfg: Config, engine, source: Path, work: Path,
                 pieces: list[tuple[float, float]]) -> tuple[str, list[tuple[float, float]]]:
-    """Transcribe every piece in order; return the text and any piece that stayed empty."""
+    """Transcribe the pieces two at a time; the text comes back in lecture order.
+
+    Two pieces in flight is the most the free tier allows: a five-minute piece is
+    7,500 audio tokens, two tries of two pieces is 30,000 a minute, under the
+    50,000 tokens per minute the free tier gives.
+    """
+    def one(item: tuple[int, tuple[float, float]]) -> tuple[int, str]:
+        index, (start, length) = item
+        return index, _read_span(cfg, engine, source, start, length, work, f"{index:02d}")
+
+    ordered = list(enumerate(pieces, start=1))
+    with ThreadPoolExecutor(max_workers=PIECES_IN_FLIGHT) as pool:
+        results = dict(pool.map(one, ordered))
+
     texts: list[str] = []
     gaps: list[tuple[float, float]] = []
-    for index, (start, length) in enumerate(pieces, start=1):
-        raw = _read_span(cfg, engine, source, start, length, work, f"{index:02d}")
+    for index, (start, length) in ordered:
+        raw = results.get(index, "")
         if _rate(raw, length) < FLOOR:
             if _span_is_quiet(source, start, length, work, index):
                 log.info("piece %d holds no sound - skipped, not a gap", index)
