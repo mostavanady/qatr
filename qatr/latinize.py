@@ -240,6 +240,13 @@ def auto_fix(text: str, known: list[str], threshold: float = 0.82) -> tuple[str,
 # does that - it is the last safety net for words already seen slipping
 # through, matched as whole words only so real Arabic is never touched.
 HINTS: dict[str, str] = {
+    "ديزيز": "disease", "ديسيز": "disease", "ارتريال": "arterial", "آرتريال": "arterial",
+    "بريفيريال": "peripheral", "بيرفيرال": "peripheral",
+    "كوزيس": "causes", "إيدج": "age", "ايدج": "age", "ديفينشن": "definition",
+    "سينوس": "venous", "فينوس": "venous", "انصفيشنسي": "insufficiency",
+    "انصفيشنسى": "insufficiency", "كومبريشن": "compression", "نيوماتيك": "pneumatic",
+    "اكسرسايز": "exercise", "ترينينج": "training", "ماكروفاج": "macrophage",
+    "انفلاميشن": "inflammation",
     "التست": "test", "تست": "test", "تست،": "test,",
     "انفلاماتوري": "inflammatory", "إنفلاماتوري": "inflammatory",
     "الانفلاماتوري": "inflammatory", "الإنفلاماتوري": "inflammatory",
@@ -266,6 +273,13 @@ HINTS: dict[str, str] = {
     "ثيرابي؟": "therapy?", "انفلاماتوري؟": "inflammatory?",
     "إنفلاماتوري؟": "inflammatory?", "ستاندنج؟": "standing?",
 }
+
+
+_BASE = {k: v for k, v in HINTS.items()
+         if re.match(r"^[\u0600-\u06ff]+$", k) and not k.startswith(("ال", "و"))}
+AL_HINTS = {"ال" + k: v for k, v in _BASE.items()}
+AL_HINTS.update({"وال" + k: "و " + v for k, v in _BASE.items()})
+HINTS.update(AL_HINTS)
 
 
 def hints_pass(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -486,6 +500,10 @@ def repair_lecture(text: str, cfg, client=None,
     out, applied = apply(text, _merge(pairs), known)
 
     clean_stats: dict = {}
+    out, filler = strip_filler(out)
+    out, repeats2 = dedupe_adjacent(out)
+    repeats += repeats2
+
     if getattr(cfg, "stage2_clean", True):
         try:
             out, clean_stats = clean_lecture(out, cfg, client, models)
@@ -512,6 +530,7 @@ def repair_lecture(text: str, cfg, client=None,
         "suspicious": suspicious_arabic(out)[:20],
         "repeats_removed": repeats,
         "rejoined": rejoined,
+        "filler_removed": filler,
         "calls_gemini": calls["gemini"],
         "calls_cf": calls["cf"],
         "calls": calls["gemini"] + calls["cf"],
@@ -556,6 +575,22 @@ def join_broken(text: str) -> tuple[str, int]:
         out.append(token)
         i += 1
     return " ".join(out), joined
+
+
+_FILLER = {"يعني", "طيب", "خلاص", "آه", "أه", "ايه؟", "إيه؟", "امم", "أمم"}
+
+
+def strip_filler(text: str) -> tuple[str, int]:
+    """Drop spoken discourse markers that stand alone between clauses."""
+    parts = re.split(r"(?<=[،.؟!])\s+|\s+", text)
+    out: list[str] = []
+    dropped = 0
+    for part in parts:
+        if part.strip("،.؟!") in _FILLER:
+            dropped += 1
+            continue
+        out.append(part)
+    return " ".join(x for x in out if x), dropped
 
 
 def suspicious_arabic(text: str) -> list[str]:
