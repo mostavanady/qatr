@@ -23,14 +23,13 @@ const FOLDER_LINK = /drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\//;
 
 function welcome(name, quip) {
   const hi = name ? `أهلاً يا ${name} 👋` : "أهلاً 👋";
-  return `${hi}\nأنا قَطْر، بفرّغ محاضراتك وأرجّعلك النص مكتوب جاهز للمذاكرة.\n\n` +
-    `ابعتلي تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو) أو لينك مباشر، وأرجّعلك:\n` +
-    `• النص كامل TXT\n• ملف Word\n• ترجمة بتوقيتات SRT\n• PDF منسّق\n\n` +
-    `/status حالة طلباتك • /cancel تلغي آخر طلب\n\n${quip}`;
+  return `${hi}\nأنا قَطْر، بفرّغ تسجيلات محاضراتك وأرجّعلك النص جاهز للمذاكرة.\n\n` +
+    `ابعتلي تسجيل المحاضرة، وبعد ما أوصلك النص هسألك عايزه إزاي.\n\n` +
+    `/status • /cancel\n\n${quip}`;
 }
 
 const HELP_TEXT =
-  "ابعت تسجيل المحاضرة (Voice Note أو ملف صوت/فيديو) أو لينك مباشر للملف.\n" +
+  "ابعت تسجيل المحاضرة أو لينك مباشر للملف.\n" +
   "/status • /cancel";
 
 function tooBig(sizeMb, limitMb) {
