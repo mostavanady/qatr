@@ -59,7 +59,7 @@ class Config:
     # Pipeline
     work_dir: Path = Path("/tmp/qatr")
     terms_file: Path = DEFAULT_TERMS
-    max_minutes: int = 120
+    max_minutes: int = 0        # 0 = no cap: a lecture of any length is split into parts
     max_file_mb: int = BOT_API_DOWNLOAD_LIMIT_MB
     chunk_seconds: int = 2400
     keep_audio: bool = False
@@ -100,7 +100,7 @@ class Config:
             sqlite_path=Path(_env("SQLITE_PATH", str(work / "jobs.db"))),
             work_dir=work,
             terms_file=Path(_env("TERMS_FILE", str(DEFAULT_TERMS))),
-            max_minutes=max(1, _env_int("MAX_MINUTES", 120)),
+            max_minutes=max(0, _env_int("MAX_MINUTES", 0)),
             max_file_mb=max(BOT_API_DOWNLOAD_LIMIT_MB, _env_int("MAX_FILE_MB", BOT_API_DOWNLOAD_LIMIT_MB)),
             chunk_seconds=max(600, _env_int("CHUNK_SECONDS", 2400)),
             keep_audio=_env("KEEP_AUDIO", "0") in ("1", "true", "yes"),
