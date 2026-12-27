@@ -1,0 +1,67 @@
+name: qetar-deploy
+
+on:
+  push:
+    branches: [qetar]
+    paths:
+      - "deploy-trigger.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy the qatr2 worker and its KV
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+          DISPATCH_PAT: ${{ secrets.QATR_DISPATCH_PAT }}
+          WEBHOOK_PATH: ${{ secrets.QETAR_WEBHOOK_PATH }}
+          WEBHOOK_SECRET: ${{ secrets.QETAR_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID"
+          echo "--- KV namespace qatr2 ---"
+          NS=$(curl -s -H "Authorization: Bearer $CF_API_TOKEN" "$API/storage/kv/namespaces" \
+               | jq -r '[.result[]? | select(.title=="qatr2") | .id] | first // ""')
+          if [ -z "$NS" ]; then
+            NS=$(curl -s -X POST -H "Authorization: Bearer $CF_API_TOKEN" -H "content-type: application/json" \
+                 --data '{"title":"qatr2"}' "$API/storage/kv/namespaces" | jq -r '.result.id // ""')
+          fi
+          echo "kv_id=$NS"
+          [ -n "$NS" ] || { echo "KV create failed"; exit 1; }
+
+          echo "--- metadata ---"
+          jq -n --arg token "$BOT_TOKEN" --arg path "$WEBHOOK_PATH" --arg secret "$WEBHOOK_SECRET" \
+                --arg pat "$DISPATCH_PAT" --arg ns "$NS" '{
+            main_module: "qetar-worker.js",
+            compatibility_date: "2026-01-01",
+            bindings: [
+              {type:"plain_text", name:"MAX_FILE_MB", text:"2000"},
+              {type:"plain_text", name:"GH_REPO", text:"mostavanady/qatr"},
+              {type:"plain_text", name:"EVENT_TYPE", text:"qetar_job"},
+              {type:"secret_text", name:"TELEGRAM_BOT_TOKEN", text:$token},
+              {type:"secret_text", name:"WEBHOOK_PATH", text:$path},
+              {type:"secret_text", name:"WEBHOOK_SECRET", text:$secret},
+              {type:"secret_text", name:"GITHUB_TOKEN", text:$pat},
+              {type:"kv_namespace", name:"QATR_KV", namespace_id:$ns}
+            ]
+          }' > /tmp/meta.json
+          jq -c '{main_module, bindings:[.bindings[]|{type,name}]}' /tmp/meta.json
+
+          echo "--- upload ---"
+          curl -s -X PUT "$API/workers/scripts/qatr2" \
+            -H "Authorization: Bearer $CF_API_TOKEN" \
+            -F "metadata=@/tmp/meta.json;type=application/json" \
+            -F "qetar-worker.js=@worker/qetar-worker.js;type=application/javascript+module" \
+            | jq -c '{success,errors,result:{id:.result.id,modified_on:.result.modified_on}}'
+
+          echo "--- workers.dev subdomain ---"
+          curl -s -X POST "$API/workers/scripts/qatr2/subdomain" \
+            -H "Authorization: Bearer $CF_API_TOKEN" -H "content-type: application/json" \
+            --data '{"enabled":true}' | jq -c '{success,errors,result}'
