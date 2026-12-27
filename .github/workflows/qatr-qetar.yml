@@ -64,7 +64,7 @@ jobs:
           fi
           mkdir -p /tmp/tba-data
           "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
-          for i in $(seq 1 30); do
+          for i in $(seq 1 120); do
             if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
               echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
               echo "MAX_FILE_MB=2000" >> "$GITHUB_ENV"
@@ -73,8 +73,9 @@ jobs:
             fi
             sleep 2
           done
-          echo "local server did not come up - cloud API"
-          tail -20 /tmp/tba.log || true
+          echo "local server did not come up after 240s - the cloud API would cap files at 20 MB"
+          tail -40 /tmp/tba.log || true
+          exit 1
 
       - name: One recording from the webhook
         if: github.event_name == 'repository_dispatch'
