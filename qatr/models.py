@@ -60,7 +60,8 @@ def chat(prompt: str, *, system: str | None = None, models: tuple[str, ...] = MO
                 BASE, data=body, method="POST",
                 headers={"Authorization": f"Bearer {auth}",
                          "Content-Type": "application/json",
-                         "Accept": "application/json"})
+                         "Accept": "application/vnd.github+json",
+                         "X-GitHub-Api-Version": "2022-11-28"})
             try:
                 with urllib.request.urlopen(request, timeout=timeout) as response:
                     data = json.loads(response.read().decode("utf-8", "replace"))
