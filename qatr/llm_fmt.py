@@ -13,7 +13,7 @@ log = logging.getLogger("qatr.llm_fmt")
 ENDPOINT = "https://text.pollinations.ai/openai"
 RATE_WAIT = 48
 MAX_TRIES = 4
-CHUNK = 18000
+CHUNK = 12000   # the free tier rejects a prompt over 16,000 characters
 
 SYS = "You reply only with JSON."
 
@@ -103,7 +103,8 @@ def _chunks(text):
 def format_transcript(text):
     """-> {"title": str|None, "sections": [...], "terms": {arabic: english}}"""
     title, sections, terms = None, [], {}
-    chunks = _chunks(text)
+    # a tiny first chunk (the file header) only makes the model invent a title
+    chunks = [c for c in _chunks(text) if len(c.strip()) >= 400] or _chunks(text)
     for n, ch in enumerate(chunks):
         if n:
             time.sleep(RATE_WAIT)
