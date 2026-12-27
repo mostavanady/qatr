@@ -145,6 +145,7 @@ jobs:
           CF_API_TOKEN: ${{ secrets.ROCKET_CF_API_TOKEN }}
           KV_NAMESPACE_ID: ${{ vars.ROCKET_KV_ID }}
           ENGINE: tinyasr
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           KEEP_AUDIO: "1"
           BOT_NAME_EN: Rocket
           BOT_NAME_AR: صاروخ
