@@ -16,13 +16,21 @@ jobs:
           import json, os, urllib.request
           token = os.environ["GITHUB_TOKEN"]
           body = json.dumps({"model": "openai/gpt-4o-mini",
-                             "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\": true}"}],
-                             "max_tokens": 30, "temperature": 0}).encode()
+                             "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\": true}"}]}).encode()
           req = urllib.request.Request("https://models.github.ai/inference/chat/completions",
                                        data=body, method="POST",
                                        headers={"Authorization": f"Bearer {token}",
-                                                "Content-Type": "application/json"})
-          with urllib.request.urlopen(req, timeout=60) as r:
-              print("status", r.status)
-              print(r.read().decode()[:400])
+                                                "Content-Type": "application/json",
+                                                "Accept": "application/vnd.github+json",
+                                                "X-GitHub-Api-Version": "2022-11-28"})
+          try:
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  print("status", r.status, r.headers.get("content-type"))
+                  print(r.read().decode()[:500])
+          except Exception as exc:
+              print("ERR", type(exc).__name__, exc)
+              try:
+                  print(exc.read().decode()[:300])
+              except Exception:
+                  pass
           PY
