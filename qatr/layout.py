@@ -34,8 +34,9 @@ from pathlib import Path
 
 log = logging.getLogger("qatr.layout")
 
-# Muted, print-safe: deep teal, clay, indigo, and one grey for everything else.
-PALETTE = ("#0f5f57", "#a3542a", "#3f4a8a")
+# Muted, print-safe warm palette (the bot's own identity): three browns/clays
+# and one grey for everything else.
+PALETTE = ("#7a3c12", "#a3542a", "#c9752a")
 
 FONT_BODY = '"CairoLocal","Cairo","Noto Naskh Arabic","Noto Sans Arabic","Amiri",serif'
 FONT_HEAD = '"CairoLocal","Cairo","Noto Kufi Arabic","Noto Sans Arabic",sans-serif'
@@ -281,14 +282,21 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
 </section>"""
 
     # ---- table of contents
-    toc_rows = "".join(
-        f'<li><a href="#s{index}"><span class="toc-title">{_escape(s.title)}</span>'
-        f'<span class="toc-dots"></span><span class="toc-time">{clock(s.start)}</span>'
-        f'<span class="toc-page"></span></a></li>'
-        for index, s in enumerate(sections, start=1)
-    )
-    toc = (f'<section class="toc"><h2>المحتوى</h2><ol>{toc_rows}</ol></section>'
-           if sections else "")
+    def toc_html(pages: dict[str, int] | None = None) -> str:
+        if not sections:
+            return ""
+        rows = []
+        for index, s in enumerate(sections, start=1):
+            page = (pages or {}).get(f"s{index}")
+            number = (f'<span class="toc-page">ص {ar_num(page)}</span>' if page
+                      else '<span class="toc-page"></span>')
+            rows.append(
+                f'<li><a href="#s{index}">{number}<span class="toc-title">{_escape(s.title)}</span>'
+                f'<span class="toc-time">{clock(s.start)}</span></a></li>'
+            )
+        return f'<section class="toc"><h2>المحتوى</h2><ol>{"".join(rows)}</ol></section>'
+
+    toc = toc_html()
 
     # ---- body
     seen_terms: set[str] = set()
@@ -322,7 +330,7 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
 <style>
 {font_rule}
 @page {{
-  size: A4; margin: 18mm 16mm 20mm 16mm;
+  size: A4; margin: 24mm 16mm 20mm 16mm;
   @top-right {{ content: "{_escape(meta.title)[:55]}"; font-family: {head_font}; font-size: 7.5pt; color: #9aa3ad; }}
   @bottom-center {{ content: counter(page) " / " counter(pages); direction: ltr;
     font-family: {head_font}; font-size: 8pt; color: #9aa3ad; }}
@@ -332,8 +340,8 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
 body {{ font-family: {body_font}; font-size: 11pt; line-height: 1.95; color: #1c2530; margin: 0; }}
 .cover {{ page-break-after: always; padding-top: 55mm; }}
 .cover-top {{ display: flex; justify-content: space-between; align-items: baseline;
-  border-bottom: 2px solid #0f5f57; padding-bottom: 6mm; margin-bottom: 14mm; }}
-.brand {{ font-family: {head_font}; font-size: 15pt; color: #0f5f57; font-weight: 700; }}
+  border-bottom: 2px solid #7a3c12; padding-bottom: 6mm; margin-bottom: 14mm; }}
+.brand {{ font-family: {head_font}; font-size: 15pt; color: #7a3c12; font-weight: 700; }}
 .brand-sub {{ font-family: {head_font}; font-size: 9pt; color: #6b7480; letter-spacing: 2px; }}
 h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 10mm 0; color: #16202b; }}
 .chips {{ margin-bottom: 12mm; }}
@@ -341,27 +349,26 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
   margin: 0 0 3mm 3mm; font-family: {head_font}; font-size: 9pt; color: #4a5560; }}
 .cover-foot {{ border-top: 1px solid #e2e7ec; padding-top: 5mm; color: #6b7480; font-size: 9.5pt; }}
 .toc {{ page-break-after: always; }}
-.toc h2 {{ font-family: {head_font}; font-size: 14pt; color: #0f5f57; margin: 0 0 8mm 0; }}
+.toc h2 {{ font-family: {head_font}; font-size: 14pt; color: #7a3c12; margin: 0 0 8mm 0; }}
 .toc ol {{ list-style: none; padding: 0; margin: 0; }}
 .toc li {{ margin-bottom: 3.5mm; font-size: 10.5pt; }}
 .toc a {{ text-decoration: none; color: #1c2530; display: block; }}
 .toc-title {{ font-family: {head_font}; }}
 .toc-time {{ color: #6b7480; font-size: 9pt; margin-right: 4mm; direction: ltr; unicode-bidi: isolate; }}
-.toc a::after {{ content: target-counter(attr(href), page); float: left; color: #0f5f57;
-  font-family: {head_font}; }}
-.sec {{ margin-bottom: 9mm; }}
-.bar {{ color: #fff; border-radius: 3px 12px 3px 3px; padding: 2.5mm 4mm; margin-bottom: 3mm;
-  break-after: avoid; }}
+.toc-page {{ color: #7a3c12; font-family: {head_font}; font-size: 9.5pt; margin-left: 3mm; }}
+.sec {{ margin-bottom: 9mm; break-inside: auto; }}
+.bar {{ color: #fff; border-radius: 3px 12px 3px 3px; padding: 2.5mm 4mm; margin: 0 0 3mm 0;
+  break-after: avoid-page; break-inside: avoid; }}
 .num {{ display: inline-block; background: rgba(255,255,255,.22); border-radius: 6px; padding: 0 2.5mm;
   font-family: {head_font}; font-weight: 700; margin-left: 3mm; }}
 .bar-title {{ font-family: {head_font}; font-size: 12pt; }}
 .bar-time {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: rgba(255,255,255,.9);
   direction: ltr; unicode-bidi: isolate; }}
-.sub {{ font-family: {head_font}; font-size: 10pt; color: #0f5f57; margin: 0 0 2mm 0; }}
+.sub {{ font-family: {head_font}; font-size: 10pt; color: #7a3c12; margin: 0 0 2mm 0; }}
 .sub-tc {{ color: #9aa3ad; font-size: 8.5pt; margin-left: 3mm; direction: ltr; unicode-bidi: isolate; }}
-.body-wrap {{ display: flex; }}
-.side {{ width: 30mm; flex: 0 0 30mm; border: 1px solid #e2e7ec; border-radius: 8px;
-  padding: 2mm 2.5mm; margin-left: 4mm; align-self: flex-start; font-size: 8pt; }}
+.body-wrap {{ display: block; }}
+.side {{ float: left; width: 30mm; border: 1px solid #e2e7ec; border-radius: 8px;
+  padding: 2mm 2.5mm; margin: 0 4mm 3mm 0; font-size: 8pt; }}
 .side-head {{ font-family: {head_font}; color: #6b7480; font-size: 7.5pt; margin-bottom: 1.5mm; }}
 .tchip {{ display: inline-block; background: #f4f6f8; border: 1px solid #e2e7ec; border-radius: 3px;
   padding: 0 1.5mm; margin: 0 0 1.5mm 0; font-size: 7.5pt; direction: ltr; unicode-bidi: isolate; }}
@@ -369,7 +376,7 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
 .line {{ display: block; margin-bottom: 2.2mm; }}
 .tc {{ float: left; width: 12mm; color: #9aa3ad; font-size: 7.5pt; font-family: {FONT_MONO};
   direction: ltr; text-align: left; }}
-.cell {{ display: block; margin-left: 14mm; text-align: right; }}
+.cell {{ display: block; margin: 0 34mm 0 14mm; text-align: right; }}
 .term {{ color: #a3542a; background: rgba(163,84,42,.09); border-radius: 3px; padding: 0 1mm;
   unicode-bidi: isolate; }}
 .gloss {{ color: #6b7480; font-size: 8.5pt; }}
@@ -378,5 +385,15 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
 {toc}
 {''.join(blocks)}
 </body></html>"""
-    HTML(string=document).write_pdf(str(path))
+    html_doc = HTML(string=document)
+    rendered = html_doc.render()
+    pages: dict[str, int] = {}
+    for number, page in enumerate(rendered.pages, start=1):
+        for anchor in (page.anchors or {}):
+            pages.setdefault(anchor, number)
+    if pages and toc:
+        new_toc = toc_html(pages)
+        document = document.replace(toc, new_toc)
+        rendered = HTML(string=document).render()
+    rendered.write_pdf(str(path))
     return path

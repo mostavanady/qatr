@@ -139,3 +139,13 @@ def _mostly_latin(text: str) -> bool:
     if not letters:
         return False
     return sum(1 for c in letters if c.isascii()) / len(letters) > 0.5
+
+
+def latin_share(text: str) -> float:
+    """Percentage of the words written in Latin letters: the number the term
+    repair is judged by."""
+    words = text.split()
+    if not words:
+        return 0.0
+    latin = sum(1 for w in words if any(c.isascii() and c.isalpha() for c in w))
+    return 100.0 * latin / len(words)

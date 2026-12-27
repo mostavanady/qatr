@@ -333,10 +333,23 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
         if getattr(engine, "local", False):
-            # A local model cannot be told to keep English terms, so the curated
-            # dictionary restores them instead of a model call.
+            # A local model cannot be told to keep English terms. Two passes:
+            # the curated dictionary first (free, offline), then - only when a
+            # Gemini key is configured - one request per lecture that proposes
+            # the remaining Arabic-script English terms as {ar, en} pairs.
             text, hits = termfix.restore_english_terms(text, Vocabulary.load(cfg.terms_file))
             log.info("term pass: rules, %d terms restored", len(hits))
+            if cfg.gemini_api_key:
+                try:
+                    before = termfix.latin_share(text)
+                    text, pairs, stats = termsfix.fix_terms(text, cfg)
+                    log.info("term pass: model %s pairs, Latin %.1f%% -> %.1f%%",
+                             len(pairs or []), before, termfix.latin_share(text))
+                except Exception:        # noqa: BLE001 - the rules pass already ran
+                    log.warning("term pass: the model call failed, keeping the rules pass",
+                                exc_info=True)
+            else:
+                log.info("term pass: no Gemini key, the dictionary alone")
         else:
             text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
             log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
