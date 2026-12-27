@@ -161,7 +161,7 @@ jobs:
           ENGINE: tinyasr
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ROCKET_LLM_URL: https://rocket-llm.mostafanady532.workers.dev/llm
-          ROCKET_LLM_SECRET: ${{ secrets.ROCKET_LLM_SECRET }}
+          ROCKET_LLM_SECRET: IptSLcswc3WWPIC6PVYaM5Jol33qbvGX
           KEEP_AUDIO: "1"
           BOT_NAME_EN: Rocket
           BOT_NAME_AR: صاروخ
