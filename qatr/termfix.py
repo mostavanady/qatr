@@ -30,9 +30,14 @@ from difflib import SequenceMatcher
 from .terms import TermHit, Vocabulary, normalize_arabic
 
 # A word this short is too easy to collide with ordinary Arabic.
-MIN_FUZZY_SKELETON = 5
-# 0.88 separates "الروتيتر كاف" (1.0) and "الإم تي كانتيست" (0.93) from noise.
-FUZZY_THRESHOLD = 0.88
+# Short skeletons collide with ordinary Arabic: "الإنسان" and "اكروميون" are
+# both four letters once the vowels go, so only six letters and up are compared
+# fuzzily. Shorter terms still match exactly, which is how their curated
+# spellings work anyway.
+MIN_FUZZY_SKELETON = 6
+# 0.90 keeps "الروتيتر كاف" (1.0) and "الإم تي كانتيست" (0.93) and rejects the
+# rest; anything looser starts rewriting ordinary words.
+FUZZY_THRESHOLD = 0.90
 
 _TOKEN = re.compile(r"[^\s]+")
 _STRIP = "اويىه"
@@ -54,7 +59,9 @@ class _Index:
             skel = skeleton(key)
             if not skel:
                 continue
-            self.exact.setdefault(skel, english)
+            # exact means the same letters after normalisation, never the same
+            # skeleton: "الآن" and "النا" share a skeleton and are not the same word
+            self.exact.setdefault(key, english)
             self.buckets.setdefault(len(skel) // 3, []).append((skel, english))
         self.max_words = vocab.max_words
 
@@ -63,7 +70,7 @@ class _Index:
         skel = skeleton(text)
         if not skel:
             return None
-        english = self.exact.get(skel)
+        english = self.exact.get(normalize_arabic(text))
         if english:
             return english, "exact"
         if len(skel) < MIN_FUZZY_SKELETON:
@@ -72,6 +79,8 @@ class _Index:
         best: tuple[float, str] | None = None
         for shift in (-1, 0, 1):
             for candidate, term in self.buckets.get(bucket + shift, ()):
+                if len(candidate) < MIN_FUZZY_SKELETON or abs(len(candidate) - len(skel)) > 2:
+                    continue
                 score = SequenceMatcher(None, skel, candidate).ratio()
                 if score >= FUZZY_THRESHOLD and (best is None or score > best[0]):
                     best = (score, term)
@@ -111,7 +120,10 @@ def restore_english_terms(text: str, vocab: Vocabulary) -> tuple[str, list[TermH
             found = index.match(joined)
             if found:
                 english, _how = found
-                out.append(english)
+                # keep the punctuation the window carried: "سندراوم." -> "syndrome."
+                lead = re.match(r"^[^\w]*", window[0]).group(0)
+                trail = re.search(r"[^\w]*$", window[-1]).group(0)
+                out.append(f"{lead}{english}{trail}")
                 hits.append(TermHit(en=english, variant=joined, position=i))
                 i += size
                 matched = True
