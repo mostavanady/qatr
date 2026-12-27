@@ -10,6 +10,7 @@ const AUDIO_EXT = [".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".oga", ".opus", ".wa
 const LIMIT_MB = 20; // Telegram cloud API download cap
 
 const HELLO = "أهلاً، أنا قَطْر — ابعت أو حوّل المحاضرة وأنا أرجّعلك النص جاهز للمذاكرة.";
+const ACK = "استلمت التسجيل ✅ هبدأ أفّرغه وأبعتهولك.";
 const NOT_AUDIO = "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت.";
 
 function tooBig(sizeMb, limitMb) {
@@ -111,7 +112,9 @@ async function handle(env, message) {
   if (!(await dispatch(env, job))) {
     await env.QATR_KV.delete(`job:pending:${job.created_at}:${job.id}`);
     await send(env, chatId, "في ضغط على البوت دلوقتي، استنى شوية وجرّب تاني");
+    return;
   }
+  await send(env, chatId, ACK);
 }
 
 export default {
