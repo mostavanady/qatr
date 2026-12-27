@@ -160,6 +160,8 @@ jobs:
           KV_NAMESPACE_ID: ${{ vars.ROCKET_KV_ID }}
           ENGINE: tinyasr
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ROCKET_LLM_URL: https://rocket-llm.mostafanady532.workers.dev/llm
+          ROCKET_LLM_SECRET: ${{ secrets.ROCKET_LLM_SECRET }}
           KEEP_AUDIO: "1"
           BOT_NAME_EN: Rocket
           BOT_NAME_AR: صاروخ
