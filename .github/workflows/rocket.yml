@@ -137,15 +137,6 @@ jobs:
           fi
           exit 1
 
-      - name: Keep the files (debugging)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rocket-output
-          path: /tmp/qatr/**
-          if-no-files-found: ignore
-          retention-days: 3
-
       - name: One recording from the webhook
         if: github.event_name == 'repository_dispatch'
         env:
@@ -161,3 +152,13 @@ jobs:
         run: |
           printf '%s' "$JOB_PAYLOAD" > /tmp/job.json
           python -m qatr.cli job --payload-file /tmp/job.json
+
+      - name: Keep the files (debugging)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rocket-output
+          path: /tmp/qatr/**
+          if-no-files-found: ignore
+          retention-days: 3
+

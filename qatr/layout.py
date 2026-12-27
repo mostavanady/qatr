@@ -195,11 +195,10 @@ def _rules_outline(parts: list[tuple[float, float, str]], duration: float,
     for index in range(len(bounds) - 1):
         start, end = bounds[index], bounds[index + 1]
         inside = [term for at, term in vocab_hits if start <= at < end]
-        title = max(set(inside), key=inside.count) if inside else ""
-        if not title:
-            text = " ".join(t for s, _l, t in parts if start <= s < end)
-            words = [w for w in text.split() if len(w) > 3][:4]
-            title = " ".join(words) if words else f"الجزء {ar_num(index + 1)}"
+        # A section is named after its topic when the dictionary hears one, and
+        # otherwise simply by its number: never a guessed phrase.
+        top = max(set(inside), key=inside.count) if inside else ""
+        title = f"الجزء {ar_num(index + 1)}" + (f" — {top}" if top else "")
         out.append((start, title, []))
     return out
 
