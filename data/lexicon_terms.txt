@@ -1,0 +1,495 @@
+# English terms the local engine should put back in Latin letters.
+# One term per line. `#` starts a comment. A line may carry an Arabic gloss
+# after a `|`, shown in the PDF the first time the term appears.
+# Curated by hand; data/medical_terms.json (the Qetar list) is merged on top.
+
+# ---- radiology: modalities and technique
+x-ray
+radiograph
+radiography
+radiology
+radiologist
+radiation
+radiopaque
+radiolucent
+computed tomography
+ct scan
+mri
+magnetic resonance
+ultrasound
+sonography
+doppler
+fluoroscopy
+mammography
+mammogram
+nuclear medicine
+pet scan
+bone scan
+contrast
+contrast medium
+barium
+iodine
+gadolinium
+dose
+exposure
+beam
+detector
+cassette
+artifact
+resolution
+attenuation
+hounsfield
+slice
+scanner
+imaging
+modality
+projection
+anteroposterior
+posteroanterior
+lateral view
+oblique view
+axial
+coronal
+sagittal
+reconstruction
+protocol
+indication
+contraindication
+window
+density
+opacity
+lucency
+shadow
+silhouette
+air bronchogram
+bronchogram
+
+# ---- findings and pathology on imaging
+consolidation
+infiltrate
+nodule
+mass
+tumor
+lesion
+cyst
+calcification
+effusion
+edema
+fracture
+dislocation
+subluxation
+osteophyte
+sclerosis
+lytic lesion
+blastic lesion
+erosion
+joint space
+narrowing
+osteopenia
+osteoporosis
+osteomyelitis
+arthritis
+osteoarthritis
+rheumatoid
+gout
+spondylosis
+spondylolisthesis
+scoliosis
+kyphosis
+lordosis
+disc
+disc herniation
+prolapse
+bulge
+stenosis
+compression
+spinal cord
+nerve root
+radiculopathy
+myelopathy
+neuropathy
+ischemia
+infarct
+infarction
+hemorrhage
+hematoma
+thrombosis
+embolism
+aneurysm
+occlusion
+metastasis
+metastases
+malignant
+benign
+carcinoma
+sarcoma
+lymphoma
+leukemia
+staging
+grading
+biopsy
+aspiration
+cytology
+histology
+pathology
+necrosis
+inflammation
+fibrosis
+abscess
+ulcer
+perforation
+obstruction
+dilatation
+reflux
+hernia
+trauma
+contusion
+laceration
+wound
+burn
+scar
+foreign body
+
+# ---- anatomy: bones and regions
+skull
+mandible
+maxilla
+vertebra
+vertebrae
+cervical spine
+thoracic spine
+lumbar spine
+sacrum
+coccyx
+sternum
+clavicle
+scapula
+humerus
+radius
+ulna
+carpal
+metacarpal
+phalanx
+pharynges
+pelvis
+ilium
+ischium
+pubis
+femur
+patella
+tibia
+fibula
+talus
+calcaneus
+tarsal
+metatarsal
+acetabulum
+foramen
+condyle
+epicondyle
+tuberosity
+tubercle
+facet joint
+joint
+cartilage
+ligament
+tendon
+meniscus
+bursa
+capsule
+synovial
+periosteum
+cortex
+medulla
+bone marrow
+cancellous
+trabecular
+epiphysis
+diaphysis
+metaphysis
+growth plate
+
+# ---- anatomy: muscles and soft tissue
+muscle
+fascia
+tendon sheath
+aponeurosis
+deltoid
+biceps
+triceps
+brachialis
+pectoralis
+trapezius
+latissimus
+rhomboid
+serratus
+oblique
+rectus abdominis
+transversus
+gluteus maximus
+gluteus medius
+gluteus minimus
+quadriceps
+hamstring
+adductor
+abductor
+gastrocnemius
+soleus
+tibialis
+peroneal
+diaphragm
+intercostal
+rotator cuff
+supraspinatus
+infraspinatus
+subscapularis
+teres minor
+levator scapulae
+sternocleidomastoid
+iliopsoas
+piriformis
+sartorius
+gracilis
+
+# ---- anatomy: organs, vessels, nerves
+brain
+cerebellum
+cerebrum
+brainstem
+meninges
+ventricle
+lung
+pleura
+heart
+liver
+kidney
+spleen
+pancreas
+stomach
+intestine
+colon
+bladder
+uterus
+ovary
+testis
+prostate
+thyroid
+thymus
+esophagus
+trachea
+larynx
+pharynx
+sinus
+orbit
+retina
+cornea
+salivary gland
+lymph node
+artery
+vein
+aorta
+carotid
+femoral artery
+capillary
+nerve
+neuron
+plexus
+ganglion
+synapse
+reflex
+dermatome
+myotome
+
+# ---- clinical: process and assessment
+diagnosis
+differential diagnosis
+prognosis
+symptom
+sign
+syndrome
+disease
+disorder
+condition
+patient
+case
+history
+examination
+inspection
+palpation
+percussion
+auscultation
+maneuver
+test
+investigation
+laboratory
+blood test
+urine
+culture
+sensitivity
+screening
+follow up
+treatment
+therapy
+physiotherapy
+physical therapy
+rehabilitation
+exercise
+mobilization
+manipulation
+traction
+massage
+electrotherapy
+laser
+shockwave
+taping
+splint
+brace
+orthosis
+prosthesis
+cast
+immobilization
+injection
+steroid
+anesthesia
+analgesia
+analgesic
+antibiotic
+anti-inflammatory
+corticosteroid
+muscle relaxant
+vitamin
+calcium
+tablet
+capsule
+surgery
+operation
+incision
+suture
+drainage
+graft
+implant
+fixation
+reduction
+arthroscopy
+arthroplasty
+replacement
+amputation
+complication
+mortality
+morbidity
+incidence
+prevalence
+epidemiology
+etiology
+pathogenesis
+physiology
+anatomy
+biomechanics
+kinesiology
+ergonomics
+posture
+gait
+balance
+proprioception
+coordination
+range of motion
+strength
+endurance
+flexibility
+spasm
+spasticity
+contracture
+atrophy
+hypertrophy
+weakness
+paralysis
+palsy
+paresthesia
+numbness
+tingling
+tenderness
+swelling
+redness
+warmth
+disability
+function
+activity
+
+# ---- orientation and description
+anterior
+posterior
+medial
+lateral
+superior
+inferior
+proximal
+distal
+superficial
+deep
+internal
+external
+central
+peripheral
+bilateral
+unilateral
+normal
+abnormal
+acute
+chronic
+mild
+moderate
+severe
+primary
+secondary
+systemic
+local
+general
+specific
+positive
+negative
+congenital
+traumatic
+degenerative
+inflammatory
+infectious
+vascular
+metabolic
+neurological
+musculoskeletal
+
+# ---- added after the first pass on a real radiology lecture
+chest
+tube
+bowel
+air
+bone
+abdomen
+thorax
+fraction
+fissure
+hilum
+mediastinum
+rib
+cervical
+thoracic
+lumbar
+disc space
+myelogram
+sialogram
+angiography
+catheter
+drain
+needle
+syringe
+vial
+specimen
+swab
+radiotherapy
+chemotherapy
+immunotherapy
+palliative
+conservative
+operative
+postoperative
+preoperative
+rehabilitation program

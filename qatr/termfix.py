@@ -102,9 +102,22 @@ def _index_for(vocab: Vocabulary) -> _Index:
 
 
 def restore_english_terms(text: str, vocab: Vocabulary) -> tuple[str, list[TermHit]]:
-    """Replace curated Arabic renderings with their English term."""
+    """Replace Arabic renderings of English terms with the English term.
+
+    Two passes, both offline: the curated spellings first (exact, no guessing),
+    then the lexicon, which matches a word against the term it sounds like.
+    """
     if not text.strip():
         return text, []
+    text, hits = _restore_curated(text, vocab)
+    from . import lexicon
+
+    text, more = lexicon.restore(text, vocab)
+    return text, hits + more
+
+
+def _restore_curated(text: str, vocab: Vocabulary) -> tuple[str, list[TermHit]]:
+    """The curated variants only: an exact spelling, never a near one."""
     index = _index_for(vocab)
     tokens = _TOKEN.findall(text)
     out: list[str] = []

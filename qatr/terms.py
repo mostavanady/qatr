@@ -17,6 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_TERMS = Path(__file__).resolve().parent.parent / "data" / "medical_terms.json"
+# Hand-written English terms for the local engine: they carry no Arabic
+# variants, only the term itself (see qatr/lexicon.py for the matching).
+DEFAULT_LEXICON = Path(__file__).resolve().parent.parent / "data" / "lexicon_terms.txt"
 
 _AR_DIACRITICS = dict.fromkeys(map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None)
 _TOKEN = re.compile(r"[^\s]+")
@@ -35,6 +38,23 @@ class TermHit:
     en: str
     variant: str
     position: int
+
+
+def _merge_lexicon(entries: list[dict], path: Path) -> list[dict]:
+    """Add the hand-written English terms, keeping the curated variants and
+    glosses of any term that is already there."""
+    seen = {entry["en"].lower() for entry in entries}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        term, _, gloss = line.partition("|")
+        term = term.strip()
+        if not term or term.lower() in seen:
+            continue
+        seen.add(term.lower())
+        entries.append({"en": term, "ar": [], "gloss": gloss.strip()})
+    return entries
 
 
 class Vocabulary:
@@ -58,7 +78,8 @@ class Vocabulary:
         }
 
     @classmethod
-    def load(cls, path: Path | str = DEFAULT_TERMS) -> "Vocabulary":
+    def load(cls, path: Path | str = DEFAULT_TERMS,
+             lexicon: Path | str | None = DEFAULT_LEXICON) -> "Vocabulary":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         entries = data["terms"] if isinstance(data, dict) else data
         cleaned = []
@@ -68,6 +89,8 @@ class Vocabulary:
             cleaned.append({"en": entry["en"],
                             "ar": [v for v in entry.get("ar", []) if v.strip()],
                             "gloss": entry.get("gloss", "")})
+        if lexicon is not None and Path(lexicon).exists():
+            cleaned = _merge_lexicon(cleaned, Path(lexicon))
         return cls(cleaned)
 
     def prompt(self, max_chars: int = 850) -> str:

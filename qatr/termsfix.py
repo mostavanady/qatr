@@ -66,38 +66,33 @@ def apply(text: str, pairs: list[tuple[str, str]]) -> tuple[str, list[tuple[str,
     return text, applied
 
 
-def fix_terms(text: str, cfg, client=None) -> tuple[str, list[tuple[str, str]], dict]:
-    """Ask for the pairs, apply them, and report the Latin share before and after."""
+def fix_terms(text: str, cfg=None, client=None) -> tuple[str, list[tuple[str, str]], dict]:
+    """Ask GitHub Models for the pairs, apply them, report the Latin share.
+
+    The model answers with pairs, never with the lecture itself, so the worst a
+    bad answer can do is propose a fragment the text does not contain. When the
+    call fails or the model has no allowance left, the text comes back untouched
+    and the caller keeps the dictionary pass it already ran.
+    """
     before = latin_share(text)
     pairs: list[tuple[str, str]] = []
-    if client is None:
-        try:
-            from google import genai
+    answer = ""
+    if client is not None:
+        answer = client(text) or ""
+    else:
+        from . import models
 
-            client = genai.Client(api_key=cfg.gemini_api_key,
-                                  http_options={"api_version": "v1beta"})
-        except Exception:                # noqa: BLE001 - no client, no replacement
-            log.exception("no client for the term pass")
-            return text, [], {"latin_before": round(before, 1), "latin_after": round(before, 1)}
-
-    models = [m for m in (getattr(cfg, "repair_model", ""), "gemini-2.5-flash",
-                          getattr(cfg, "summary_model", "")) if m]
-    for model in models:
-        for attempt in range(3):
-            try:
-                response = client.models.generate_content(model=model, contents=[PROMPT, text])
-                pairs = parse_pairs(getattr(response, "text", "") or "")
-                log.info("term pass answered by %s on attempt %d", model, attempt + 1)
-                break
-            except Exception as exc:     # noqa: BLE001 - a busy model is not a lost pass
-                log.warning("term pass with %s failed (%s) - trying again", model, str(exc)[:120])
-                time.sleep(3 * (attempt + 1))
-        if pairs:
-            break
+        if models.available():
+            answer = models.chat(f"{PROMPT}\n\nTRANSCRIPT:\n{text}",
+                                 max_tokens=6000, temperature=0.1)
+    if answer:
+        pairs = parse_pairs(answer)
+        log.info("term pass: %d pairs proposed", len(pairs))
 
     out, applied = apply(text, pairs)
     after = latin_share(out)
-    stats = {"terms": len(applied), "latin_before": round(before, 1), "latin_after": round(after, 1)}
+    stats = {"terms": len(applied), "latin_before": round(before, 1),
+             "latin_after": round(after, 1)}
     if after < 25:
         log.warning("Latin share is %.1f%% after the term pass - the lecture still holds "
                     "English in Arabic letters", after)

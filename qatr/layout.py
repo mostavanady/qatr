@@ -34,9 +34,10 @@ from pathlib import Path
 
 log = logging.getLogger("qatr.layout")
 
-# Muted, print-safe warm palette (the bot's own identity): three browns/clays
-# and one grey for everything else.
-PALETTE = ("#7a3c12", "#a3542a", "#c9752a")
+# Six muted, print-safe colours. A section takes the next one in order, so a
+# long lecture is not one flat colour and never turns into a rainbow: the hues
+# sit at the same weight, and the ink on top stays white.
+PALETTE = ("#6E3B1F", "#A3542A", "#A9803F", "#5C6E5A", "#45607A", "#6B4A63")
 
 FONT_BODY = '"CairoLocal","Cairo","Noto Naskh Arabic","Noto Sans Arabic","Amiri",serif'
 FONT_HEAD = '"CairoLocal","Cairo","Noto Kufi Arabic","Noto Sans Arabic",sans-serif'
@@ -58,6 +59,7 @@ class Section:
     text: str
     terms: list[str] = field(default_factory=list)
     children: list["Section"] = field(default_factory=list)
+    blocks: list[tuple[float, str]] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------- helpers
@@ -123,55 +125,76 @@ def _paragraphs(text: str) -> list[str]:
     return blocks or ([text.strip()] if text.strip() else [])
 
 
+def _by_sub(section: Section) -> list[tuple[str, float, list[tuple[float, str]]]]:
+    """The section's text under its subtitles: (title, start, [(time, text)]).
+
+    Text goes to the last subtitle that starts before it, so a subtitle always
+    has the words that follow it and the lecture reads in order.
+    """
+    subs = sorted(section.children, key=lambda child: child.start)
+    if not subs:
+        return [("", section.start, list(section.blocks))]
+    groups: list[tuple[str, float, list[tuple[float, str]]]] = []
+    for position, sub in enumerate(subs):
+        end = subs[position + 1].start if position + 1 < len(subs) else section.end
+        paragraphs = [(at, text) for at, text in section.blocks if sub.start <= at < end]
+        groups.append((sub.title, sub.start, paragraphs))
+    head = [(at, text) for at, text in section.blocks if at < subs[0].start]
+    if head:
+        groups.insert(0, ("", section.start, head))
+    return [group for group in groups if group[2]]
+
+
 # ------------------------------------------------------------- section planning
 
 _HEADING_PROMPT = """You are given the transcript of an Egyptian medical lecture, split into
 timed pieces. Return the lecture's outline as JSON only, no prose:
 
-{"sections": [{"title": "...", "start": <seconds from the start>, "subs": [{"title": "...", "start": <seconds>}]}]}
+{"title": "<a 3-7 word title for the whole lecture, Egyptian Arabic>",
+ "sections": [{"title": "<2-6 words, Egyptian Arabic>", "start": <seconds from the start>,
+               "subs": [{"title": "<2-6 words>", "start": <seconds>}]}]}
 
-Rules: 4 to 10 top-level sections; each title is 2-6 words in Egyptian Arabic, taken from what the
-lecturer actually says (a topic, not a summary sentence); subtitles only where the lecturer clearly
-moves to a new point; start values must be inside the lecture and increasing. No title may be invented
-beyond the transcript's own topics."""
+Rules: 4 to 12 top-level sections covering the whole lecture; every title names a topic the lecturer
+actually talks about, never a summary sentence and never something invented; subtitles only where the
+lecturer clearly moves to a new point inside a section; start values must be inside the lecture and
+increasing. Arabic only - keep English medical terms in Latin letters when the lecturer says them."""
 
 
-def _gemini_outline(cfg, parts: list[tuple[float, float, str]], duration: float):
-    """One request for the whole lecture. None when there is no key or it fails."""
-    key = getattr(cfg, "gemini_api_key", "") or ""
-    if not key:
-        return None
+def _model_outline(cfg, parts: list[tuple[float, float, str]], duration: float):
+    """(lecture title, sections) from GitHub Models, or None when it fails."""
     try:
-        from google import genai
+        from . import models
 
-        client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
-        model = getattr(cfg, "repair_model", "") or "gemini-3.8-flash"
-        body = []
-        for start, length, text in parts:
-            body.append(f"[{int(start)}s] {text.strip()[:280]}")
-        payload = "\n".join(body)[:24000]
-        response = client.models.generate_content(
-            model=model,
-            contents=f"{_HEADING_PROMPT}\n\nLecture length: {int(duration)}s.\n\n{payload}",
-        )
-        raw = (getattr(response, "text", "") or "").strip()
-        start, end = raw.find("{"), raw.rfind("}")
-        if start < 0 or end <= start:
+        if not models.available():
+            log.info("outline: no model token, using the rules")
             return None
-        data = json.loads(raw[start:end + 1])
+        body = []
+        for start, _length, text in parts:
+            body.append(f"[{int(start)}s] {text.strip()[:280]}")
+        payload = "\n".join(body)[:26000]
+        raw = models.chat(f"{_HEADING_PROMPT}\n\nLecture length: {int(duration)}s.\n\n{payload}",
+                          max_tokens=3000, temperature=0.2)
+        start_at, end_at = raw.find("{"), raw.rfind("}")
+        if start_at < 0 or end_at <= start_at:
+            return None
+        data = json.loads(raw[start_at:end_at + 1])
+        title = str(data.get("title") or "").strip()
         sections = []
         for item in data.get("sections") or []:
-            title = str(item.get("title") or "").strip()
+            name = str(item.get("title") or "").strip()
             at = float(item.get("start") or 0)
-            if not title:
+            if not name:
                 continue
             subs = []
             for sub in item.get("subs") or []:
                 sub_title = str(sub.get("title") or "").strip()
                 if sub_title:
                     subs.append((float(sub.get("start") or at), sub_title))
-            sections.append((max(0.0, min(at, duration)), title, sorted(subs)))
-        return sections or None
+            sections.append((max(0.0, min(at, duration)), name, sorted(subs)))
+        sections.sort(key=lambda item: item[0])
+        if not sections:
+            return None
+        return title, sections
     except Exception:                    # noqa: BLE001 - the rules path must still work
         log.warning("outline: the model call failed, using the rules", exc_info=True)
         return None
@@ -236,21 +259,29 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
                 if term.lower() in low:
                     hits.append((start, term))
 
-    outline = _gemini_outline(cfg, parts, duration) if cfg is not None else None
-    source = "gemini" if outline else "rules"
-    if not outline:
+    main_title = meta.title
+    found = _model_outline(cfg, parts, duration) if cfg is not None else None
+    source = "model" if found else "rules"
+    if found:
+        main_title, outline = found
+    else:
         outline = _rules_outline(parts, duration, hits)
     log.info("outline from %s: %s", source, [t for _s, t, _sub in outline])
+    if main_title and main_title.strip() and main_title != meta.title:
+        meta.title = main_title.strip()          # cover and running header both read it
 
     sections: list[Section] = []
     for index, (start, title, subs) in enumerate(outline):
         end = outline[index + 1][0] if index + 1 < len(outline) else duration
-        text = "\n".join(t for s, _l, t in parts if start <= s < end).strip()
-        if not text:
+        blocks_in = [(at, text.strip()) for at, _length, text in parts
+                     if start <= at < end and text.strip()]
+        if not blocks_in:
             continue
+        text = "\n".join(t for _at, t in blocks_in)
         low = text.lower()
         sec_terms = [t for t in terms if t.lower() in low]
-        section = Section(start=start, end=end, title=title, text=text, terms=sec_terms)
+        section = Section(start=start, end=end, title=title, text=text, terms=sec_terms,
+                          blocks=blocks_in)
         for sub_start, sub_title in subs:
             if start <= sub_start < end:
                 section.children.append(Section(start=sub_start, end=end, title=sub_title, text=""))
@@ -303,17 +334,18 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
     blocks: list[str] = []
     for index, section in enumerate(sections, start=1):
         color = PALETTE[(index - 1) % len(PALETTE)]
-        paras = _paragraphs(section.text)
-        rows: list[str] = []
-        step = max(15.0, (section.end - section.start) / max(len(paras), 1))
-        for n, para in enumerate(paras):
-            gutter = f'<span class="tc">{clock(section.start + n * step)}</span>'
-            rows.append(f'<div class="line">{gutter}<span class="cell">{_inline(para, section.terms, glosses, seen_terms)}</span></div>')
-        panel_terms = "".join(f'<span class="tchip">{_escape(t)}</span>' for t in section.terms[:10])
-        panel = (f'<aside class="side"><div class="side-head">مصطلحات القسم</div>'
-                 f'<div class="side-body">{panel_terms}</div></aside>') if panel_terms else ""
-        subs = "".join(f'<div class="sub"><span class="sub-tc">{clock(c.start)}</span>'
-                       f'<span>{_escape(c.title)}</span></div>' for c in section.children)
+        inner: list[str] = []
+        for sub_title, sub_start, paragraphs in _by_sub(section):
+            if sub_title:
+                inner.append(f'<h3 class="sub" style="color:{color};border-right-color:{color}">'
+                             f'<span class="sub-title">{_escape(sub_title)}</span>'
+                             f'<span class="sub-tc">{clock(sub_start)}</span></h3>')
+            rows = []
+            for at, para in paragraphs:
+                gutter = f'<span class="tc">{clock(at)}</span>'
+                rows.append(f'<div class="line">{gutter}<span class="cell">'
+                            f'{_inline(para, section.terms, glosses, seen_terms)}</span></div>')
+            inner.append(f'<div class="lines">{"".join(rows)}</div>')
         blocks.append(f"""
 <section class="sec" id="s{index}">
   <div class="bar" style="background:{color}">
@@ -321,8 +353,7 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
     <span class="bar-title">{_escape(section.title)}</span>
     <span class="bar-time">{clock(section.start)} – {clock(section.end)}</span>
   </div>
-  {subs}
-  <div class="body-wrap">{panel}<div class="lines">{''.join(rows)}</div></div>
+  {''.join(inner)}
 </section>""")
 
     document = f"""<!DOCTYPE html>
@@ -334,14 +365,14 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
   @top-right {{ content: "{_escape(meta.title)[:55]}"; font-family: {head_font}; font-size: 7.5pt; color: #9aa3ad; }}
   @bottom-center {{ content: counter(page) " / " counter(pages); direction: ltr;
     font-family: {head_font}; font-size: 8pt; color: #9aa3ad; }}
-  @bottom-right {{ content: "{_escape(meta.bot_name or 'صاروخ')}"; font-family: {head_font}; font-size: 8pt; color: #a3542a; }}
+  @bottom-right {{ content: "{_escape(meta.bot_name or 'صاروخ')}"; font-family: {head_font}; font-size: 8pt; color: {PALETTE[1]}; }}
 }}
 * {{ box-sizing: border-box; }}
 body {{ font-family: {body_font}; font-size: 11pt; line-height: 1.95; color: #1c2530; margin: 0; }}
 .cover {{ page-break-after: always; padding-top: 55mm; }}
 .cover-top {{ display: flex; justify-content: space-between; align-items: baseline;
-  border-bottom: 2px solid #7a3c12; padding-bottom: 6mm; margin-bottom: 14mm; }}
-.brand {{ font-family: {head_font}; font-size: 15pt; color: #7a3c12; font-weight: 700; }}
+  border-bottom: 2px solid {PALETTE[0]}; padding-bottom: 6mm; margin-bottom: 14mm; }}
+.brand {{ font-family: {head_font}; font-size: 15pt; color: {PALETTE[0]}; font-weight: 700; }}
 .brand-sub {{ font-family: {head_font}; font-size: 9pt; color: #6b7480; letter-spacing: 2px; }}
 h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 10mm 0; color: #16202b; }}
 .chips {{ margin-bottom: 12mm; }}
@@ -349,13 +380,13 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
   margin: 0 0 3mm 3mm; font-family: {head_font}; font-size: 9pt; color: #4a5560; }}
 .cover-foot {{ border-top: 1px solid #e2e7ec; padding-top: 5mm; color: #6b7480; font-size: 9.5pt; }}
 .toc {{ page-break-after: always; }}
-.toc h2 {{ font-family: {head_font}; font-size: 14pt; color: #7a3c12; margin: 0 0 8mm 0; }}
+.toc h2 {{ font-family: {head_font}; font-size: 14pt; color: {PALETTE[0]}; margin: 0 0 8mm 0; }}
 .toc ol {{ list-style: none; padding: 0; margin: 0; }}
 .toc li {{ margin-bottom: 3.5mm; font-size: 10.5pt; }}
 .toc a {{ text-decoration: none; color: #1c2530; display: block; }}
 .toc-title {{ font-family: {head_font}; }}
 .toc-time {{ color: #6b7480; font-size: 9pt; margin-right: 4mm; direction: ltr; unicode-bidi: isolate; }}
-.toc-page {{ color: #7a3c12; font-family: {head_font}; font-size: 9.5pt; margin-left: 3mm; }}
+.toc-page {{ color: {PALETTE[0]}; font-family: {head_font}; font-size: 9.5pt; margin-left: 3mm; }}
 .sec {{ margin-bottom: 9mm; break-inside: auto; }}
 .bar {{ color: #fff; border-radius: 3px 12px 3px 3px; padding: 2.5mm 4mm; margin: 0 0 3mm 0;
   break-after: avoid-page; break-inside: avoid; }}
@@ -364,20 +395,17 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
 .bar-title {{ font-family: {head_font}; font-size: 12pt; }}
 .bar-time {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: rgba(255,255,255,.9);
   direction: ltr; unicode-bidi: isolate; }}
-.sub {{ font-family: {head_font}; font-size: 10pt; color: #7a3c12; margin: 0 0 2mm 0; }}
-.sub-tc {{ color: #9aa3ad; font-size: 8.5pt; margin-left: 3mm; direction: ltr; unicode-bidi: isolate; }}
-.body-wrap {{ display: block; }}
-.side {{ float: left; width: 30mm; border: 1px solid #e2e7ec; border-radius: 8px;
-  padding: 2mm 2.5mm; margin: 0 4mm 3mm 0; font-size: 8pt; }}
-.side-head {{ font-family: {head_font}; color: #6b7480; font-size: 7.5pt; margin-bottom: 1.5mm; }}
-.tchip {{ display: inline-block; background: #f4f6f8; border: 1px solid #e2e7ec; border-radius: 3px;
-  padding: 0 1.5mm; margin: 0 0 1.5mm 0; font-size: 7.5pt; direction: ltr; unicode-bidi: isolate; }}
+.sub {{ font-family: {head_font}; font-size: 12pt; font-weight: 700; margin: 6mm 0 2.5mm 0;
+  padding: 0 3mm 0 0; border-right: 3px solid #A3542A; break-after: avoid; break-inside: avoid; }}
+.sub-title {{ display: inline; }}
+.sub-tc {{ color: #9aa3ad; font-size: 8pt; margin-right: 3mm; direction: ltr;
+  unicode-bidi: isolate; font-weight: 400; }}
 .lines {{ width: 100%; }}
 .line {{ display: block; margin-bottom: 2.2mm; }}
 .tc {{ float: left; width: 12mm; color: #9aa3ad; font-size: 7.5pt; font-family: {FONT_MONO};
   direction: ltr; text-align: left; }}
-.cell {{ display: block; margin: 0 34mm 0 14mm; text-align: right; }}
-.term {{ color: #a3542a; background: rgba(163,84,42,.09); border-radius: 3px; padding: 0 1mm;
+.cell {{ display: block; margin: 0 20mm 0 14mm; text-align: right; }}
+.term {{ color: {PALETTE[1]}; background: rgba(163,84,42,.09); border-radius: 3px; padding: 0 1mm;
   unicode-bidi: isolate; }}
 .gloss {{ color: #6b7480; font-size: 8.5pt; }}
 </style></head><body>
