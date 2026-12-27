@@ -26,6 +26,10 @@ DEFAULT_VARIANTS = Path(__file__).resolve().parent.parent / "data" / "term_varia
 # no Arabic variants and no glosses, only the word, so the phonetic matcher has
 # thousands of terms to recognise instead of a few hundred.
 DEFAULT_WORDLIST = Path(__file__).resolve().parent.parent / "data" / "medical_wordlist.txt"
+# Off by default: the public list brings thousands of rare words that collide
+# with ordinary Arabic (abada, albizia, amatol) and the wrong conversions cost
+# more than the extra reach. The curated terms and the model carry the work.
+USE_WORDLIST = False
 
 _AR_DIACRITICS = dict.fromkeys(map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None)
 _TOKEN = re.compile(r"[^\s]+")
@@ -141,7 +145,7 @@ class Vocabulary:
         if DEFAULT_VARIANTS.exists():
             cleaned = _merge_variants(cleaned, DEFAULT_VARIANTS)
         curated = len(cleaned)
-        if DEFAULT_WORDLIST.exists():
+        if USE_WORDLIST and DEFAULT_WORDLIST.exists():
             cleaned = _merge_wordlist(cleaned, DEFAULT_WORDLIST)
         vocab = cls(cleaned)
         # everything before the big list is curated: only those terms are
