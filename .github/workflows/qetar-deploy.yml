@@ -65,3 +65,20 @@ jobs:
           curl -s -X POST "$API/workers/scripts/qatr2/subdomain" \
             -H "Authorization: Bearer $CF_API_TOKEN" -H "content-type: application/json" \
             --data '{"enabled":true}' | jq -c '{success,errors,result}'
+
+      - name: Confirm the live script greets the sender
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/qatr2" \
+            -o /tmp/live.js
+          echo "live bytes: $(wc -c < /tmp/live.js)"
+          if grep -q "استلمت التسجيل" /tmp/live.js; then
+            echo "ACK present in the live worker"
+          else
+            echo "ACK MISSING in the live worker"
+            exit 1
+          fi
