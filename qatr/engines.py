@@ -130,15 +130,13 @@ def _gemini_text(response) -> str:
 
 
 TRANSCRIBE_HINT = (
-    "Write this Egyptian-Arabic lecture down in full, from the first word to the last. "
-    "Everything that was said has to be there: never summarise, never shorten, never drop an "
-    "idea, an example or a number.\n"
-    "Write it as readable study text, not as a literal transcript: connected sentences, correct "
-    "spelling, no spoken filler (\"يعني\" / \"آه\" / \"طيب\" / \"خلاص\"), no repeated words, no "
-    "broken sentences. Keep the lecturer's order and his meaning exactly.\n"
-    "Keep the Arabic Egyptian exactly as he said it - never turn it into formal Arabic and never "
-    "change his wording; the only work on the Arabic is dropping filler, fixing spelling and "
-    "joining broken sentences.\n"
+    "Write this Egyptian-Arabic lecture down word for word, in the order it was said, from the "
+    "first word to the last. This is a verbatim transcript, not a summary and not cleaned-up "
+    "notes: keep every sentence, every repetition, every aside, every example and every number. "
+    "Never shorten and never leave anything out.\n"
+    "Keep the Arabic exactly as the lecturer said it - Egyptian dialect, his own words, no formal "
+    "Arabic, no rewriting. The only cleanup allowed is dropping a stutter like \"اا\" and "
+    "repeated filler syllables; do not tidy the style.\n"
     "Every English word - a term, a test, a drug, a device, a score - must be written in LATIN "
     "letters, spelled correctly: \"measure\", not \"ميجر\"; \"peripheral arterial disease\", not "
     "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin as it is. "
@@ -199,12 +197,18 @@ class GeminiEngine:
         self.limiter.reserve(estimate)
         uploaded = self._upload(path)
         try:
-            config = _transcription_config(types, terms)
+            # a general model takes the instruction; the dedicated transcription
+            # model only takes its own audio_transcription_config
+            general = not self.model.startswith("gemini-transcribe")
+            config = (types.GenerateContentConfig(max_output_tokens=65536) if general
+                      else _transcription_config(types, terms))
             try:
-                # an instruction alongside the audio: English words come out in
-                # Latin letters from the start, so stage two has less to fix
+                # an instruction alongside the audio: the model writes the lecture
+                # as readable text with the English in Latin letters from the start
                 response = self._generate([uploaded, types.Part(text=TRANSCRIBE_HINT)], config)
-            except Exception:            # noqa: BLE001 - this model may refuse it
+            except Exception as exc:     # noqa: BLE001 - this model may refuse it
+                log.warning("the instruction part was refused (%s) - transcribing without it",
+                            str(exc)[:160])
                 response = self._generate(uploaded, config)
         finally:
             self._delete(uploaded)
