@@ -30,15 +30,17 @@ export default {
       return json({ error: "json" }, 400);
     }
     const text = String(body.text || "").slice(0, 14000);
+    const instruction = String(body.prompt || PROMPT);
+    const maxTokens = Number(body.max_tokens || 900);
     if (!text.trim()) return json({ error: "empty" }, 400);
     try {
       const model = String(body.model || env.LLM_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
       const out = await env.AI.run(model, {
         messages: [
           { role: "system", content: "You reply only with JSON." },
-          { role: "user", content: PROMPT + text },
+          { role: "user", content: instruction + text },
         ],
-        max_tokens: 2600,
+        max_tokens: maxTokens,
       });
       return json({ answer: (out && (out.response || out.result)) || "" });
     } catch (err) {
