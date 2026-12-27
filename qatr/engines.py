@@ -9,7 +9,6 @@ it is only used when explicitly selected or when no Gemini key is set.
 """
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from collections import deque
@@ -20,8 +19,6 @@ from zoneinfo import ZoneInfo
 import requests
 
 from .config import Config
-
-log = logging.getLogger(__name__)
 
 
 class TranscribeError(RuntimeError):
@@ -46,12 +43,10 @@ def next_reset_local() -> str:
 
 
 def quota_message() -> str:
-    # Same words whether the free tier ran out or the bot is simply busy: the
-    # user never hears about quotas or daily limits.
-    return BUSY_MESSAGE
-
-
-BUSY_MESSAGE = "في ضغط على البوت دلوقتي 🙏 استنى شوية وجرّب تاني"
+    return (
+        "الحد اليومي بتاع مفتاحك خلص. جوجل بترجّعه بعد منتصف الليل بتوقيت المحيط الهادي، "
+        f"يعني حوالي الساعة {next_reset_local()} بتوقيتك. التفريغ اللي بعته محفوظ — ابعته تاني بعد كده."
+    )
 
 
 def _status(exc: Exception) -> int | None:
@@ -124,53 +119,24 @@ def _gemini_text(response) -> str:
     return (getattr(response, "text", None) or "").strip()
 
 
-# gemini-transcribe-1 rejects developer instructions ("Developer instruction is
-# not enabled for this model"), so the Latin-script rule cannot travel with the
-# audio. The instruction below is the whole cleaning rule: one stage, no repair pass.
-
-
-TRANSCRIBE_HINT = (
-    "Write this Egyptian-Arabic lecture down word for word, in the order it was said, from the "
-    "first word to the last. This is a verbatim transcript, not a summary and not cleaned-up "
-    "notes: keep every sentence, every repetition, every aside, every example and every number. "
-    "Never shorten and never leave anything out.\n"
-    "Keep the Arabic exactly as the lecturer said it - Egyptian dialect, his own words, no formal "
-    "Arabic, no rewriting. The only cleanup allowed is dropping a stutter like \"اا\" and "
-    "repeated filler syllables; do not tidy the style.\n"
-    "Every English word - a term, a test, a drug, a device, a score - must be written in LATIN "
-    "letters, spelled correctly: \"measure\", not \"ميجر\"; \"peripheral arterial disease\", not "
-    "\"البريفيريال ارتريال ديزيز\". A Latin term (a muscle, a bone, a nerve) stays Latin as it is. "
-    "Writing an English word in Arabic letters is an error.\n"
-    "Return the text only."
-)
-
-
 def _transcription_config(types, terms: list[str]):
     """Verbatim transcription settings, degrading quietly on older SDKs.
 
     The Google SDK has moved these fields around between releases; a shape the
     installed version rejects must not cost the whole lecture.
     """
-    # A long piece of Arabic runs past a default output cap and the tail of the
-    # part is silently dropped, so ask for the largest output the model allows
-    # and step down if this SDK or model refuses the number.
-    caps = [65536, 32768, 16384, None]
     attempts = [
-        {"custom_vocabulary": terms or None, "language_codes": []},
-        {"custom_vocabulary": terms or None},
+        {"mode": "VERBATIM", "custom_vocabulary": terms or None, "language_codes": []},
+        {"mode": "VERBATIM"},
         {},
     ]
-    for cap in caps:
-        for kwargs in attempts:
-            try:
-                config = types.GenerateContentConfig(
-                    audio_transcription_config=types.AudioTranscriptionConfig(**kwargs)
-                )
-                if cap:
-                    config.max_output_tokens = cap
-                return config
-            except Exception:            # noqa: BLE001 - try the next shape
-                continue
+    for kwargs in attempts:
+        try:
+            return types.GenerateContentConfig(
+                audio_transcription_config=types.AudioTranscriptionConfig(**kwargs)
+            )
+        except Exception:                # noqa: BLE001 - try the next shape
+            continue
     return types.GenerateContentConfig()
 
 
@@ -197,19 +163,8 @@ class GeminiEngine:
         self.limiter.reserve(estimate)
         uploaded = self._upload(path)
         try:
-            # a general model takes the instruction; the dedicated transcription
-            # model only takes its own audio_transcription_config
-            general = not self.model.startswith("gemini-transcribe")
-            config = (types.GenerateContentConfig(max_output_tokens=65536) if general
-                      else _transcription_config(types, terms))
-            try:
-                # an instruction alongside the audio: the model writes the lecture
-                # as readable text with the English in Latin letters from the start
-                response = self._generate([uploaded, types.Part(text=TRANSCRIBE_HINT)], config)
-            except Exception as exc:     # noqa: BLE001 - this model may refuse it
-                log.warning("the instruction part was refused (%s) - transcribing without it",
-                            str(exc)[:160])
-                response = self._generate(uploaded, config)
+            config = _transcription_config(types, terms)
+            response = self._generate(uploaded, config)
         finally:
             self._delete(uploaded)
 
@@ -413,36 +368,3 @@ class MockEngine:
             "الـ tendon بيمر تحت الـ acromion، وأي impingement بيأثر على الـ abduction. "
             "الاختبار الأول هو الـ painful arc بين 60 و120 درجة."
         )
-
-
-def transcribe_with_model(cfg, path, seconds: float, model: str = "") -> str:
-    """Read one slice with a different Gemini model, for when the main one returns nothing.
-
-    Same key, same free tier, no new account: a lite model still hears audio, and
-    a second opinion on a slice beats losing the minute altogether.
-    """
-    from google import genai
-    from google.genai import types
-
-    key = getattr(cfg, "gemini_api_key", "") or ""
-    if not key:
-        return ""
-    name = model or getattr(cfg, "summary_model", "") or "gemini-3.5-flash-lite"
-    try:
-        client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
-        uploaded = client.files.upload(file=str(path), config={"mime_type": "audio/mp3"})
-        try:
-            response = client.models.generate_content(
-                model=name,
-                contents=[uploaded, types.Part(text=TRANSCRIBE_HINT)],
-                config=types.GenerateContentConfig(max_output_tokens=32768),
-            )
-        finally:
-            try:
-                client.files.delete(name=uploaded.name)
-            except Exception:             # noqa: BLE001
-                pass
-        return (getattr(response, "text", "") or "").strip()
-    except Exception:                     # noqa: BLE001 - a fallback must never fail a job
-        log.exception("second-model transcription failed")
-        return ""

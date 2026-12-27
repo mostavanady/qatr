@@ -22,7 +22,6 @@ class DocMeta:
     mode: str = "verbatim"
     model: str = ""
     terms: tuple[str, ...] = ()
-    words: int = 0
 
     @property
     def duration_text(self) -> str:
@@ -54,7 +53,7 @@ def _protect_latin(text: str) -> str:
 def write_txt(path: Path, meta: DocMeta, text: str) -> Path:
     header = [
         meta.title,
-        f"المدة: {meta.duration_text}   |   الكلمات: {meta.words}   |   الموديل: {meta.model}",
+        f"المدة: {meta.duration_text}   |   النمط: {meta.mode}   |   الموديل: {meta.model}",
         f"تاريخ التفريغ: {meta.date}",
         f"مصطلحات إنجليزي اتحفظت: {', '.join(meta.terms) if meta.terms else 'لا شيء'}",
         "=" * 60,
@@ -118,128 +117,47 @@ def write_docx(path: Path, meta: DocMeta, text: str) -> Path:
     return path
 
 
-def _rgb(hex_color: str) -> tuple[int, int, int]:
-    value = hex_color.lstrip("#")
-    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
-
-
-def _rgba(hex_color: str, alpha: float) -> str:
-    r, g, b = _rgb(hex_color)
-    return f"rgba({r},{g},{b},{alpha})"
-
-
-def _shade(hex_color: str, factor: float = 0.62) -> str:
-    r, g, b = _rgb(hex_color)
-    return "#%02x%02x%02x" % (int(r * factor), int(g * factor), int(b * factor))
-
-
-def _highlight(text: str, color: str = "#c9752a", seen: set[str] | None = None) -> str:
-    """Isolate Latin runs and emphasise the opening sentence of a paragraph.
-
-    The English terms are left plain: what the eye should catch is the line that
-    carries the point, so the first sentence of each paragraph is bold on a light
-    tint of the section colour, and the rest reads as normal text.
-    """
-    pieces: list[str] = []
-    pos = 0
-    for match in LATIN_RUN.finditer(text):
-        pieces.append(html.escape(text[pos:match.start()]))
-        run = match.group(1).rstrip(" ")
-        tail = match.group(1)[len(run):]
-        body = html.escape(run).replace(" ", " \u200b") if " " in run else html.escape(run)
-        pieces.append(f'<bdi class="ltr">{body}</bdi>')
-        pieces.append(html.escape(tail))
-        pos = match.end()
-    pieces.append(html.escape(text[pos:]))
-    escaped = "".join(pieces)
-
-    style = f'background:{_rgba(color, 0.13)};border-right:3px solid {color}'
-    stop = re.search(r"[.؟!]\s", escaped)
-    if stop and stop.start() > 12:
-        head = escaped[:stop.end()].strip()
-        rest = escaped[stop.end():]
-        return f'<span class="key" style="{style}">{head}</span> {rest}'
-    return f'<span class="key" style="{style}">{escaped}</span>'
-
-
-def _ar_num(n: int) -> str:
-    return str(n).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
-
-
 def write_pdf(path: Path, meta: DocMeta, sections: list[tuple[float | None, str]]) -> Path:
     from weasyprint import HTML
 
-    font_file = Path(__file__).resolve().parent.parent / "data" / "fonts" / "Cairo-Regular.ttf"
-    font_rule = ""
-    if font_file.exists():
-        font_rule = ("@font-face { font-family: 'CairoLocal'; "
-                     f"src: url('file://{font_file}'); }}\n")
-    body_font = ("'CairoLocal'," + FONT_BODY) if font_rule else FONT_BODY
-    head_font = ("'CairoLocal'," + FONT_HEAD) if font_rule else FONT_HEAD
-
-    palette = ["#c9752a", "#0f766e", "#4f46e5", "#b45309", "#9d174d", "#3f6212"]
     blocks: list[str] = []
-    for index, (marker, text) in enumerate(sections, start=1):
-        color = palette[(index - 1) % len(palette)]
-        clock = (f'<span class="secc"><span class="ltr">{_clock(marker)}</span></span>'
-                 if marker is not None else "")
-        head = (f'<div class="sechead" style="background:{color}">'
-                f'<span class="secnum">{_ar_num(index)}</span>'
-                f'<span class="seclabel">المقطع {_ar_num(index)}</span>{clock}</div>')
-        seen: set[str] = set()
-        body = "".join(f"<p>{_highlight(para, color, seen)}</p>" for para in paragraphs(text))
-        panel = (f"background:{_rgba(color, 0.07)};border:1px solid {_rgba(color, 0.22)};"
-                 f"border-top:0;border-right:4px solid {color};"
-                 "border-radius:0 0 12px 12px;padding:12px 16px 4px 16px;margin-bottom:18px")
-        blocks.append(f'<section style="{panel}">{head}{body}</section>')
+    for marker, text in sections:
+        piece = ["<section>"]
+        if marker is not None:
+            piece.append(f'<div class="mark"><span class="dot"></span>{_clock(marker)}</div>')
+        for para in paragraphs(text):
+            piece.append(f"<p>{html.escape(para)}</p>")
+        piece.append("</section>")
+        blocks.append("".join(piece))
 
     chips = "".join(
         f'<span class="chip">{html.escape(str(value))}</span>'
-        for value in (meta.duration_text, f"{meta.words} كلمة", meta.date) if value
+        for value in (meta.duration_text, meta.date, meta.mode)
+        if value
     )
-    terms = [t for t in (meta.terms or []) if t][:28]
-    term_chips = "".join(f'<span class="tchip ltr">{html.escape(t)}</span>' for t in terms)
-    terms_block = (
-        '<div class="terms"><div class="terms-head">المصطلحات الإنجليزية في المحاضرة</div>'
-        f'<div class="terms-body">{term_chips}</div></div>' if terms else ""
-    )
-
     document = f"""<!DOCTYPE html>
 <html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>{html.escape(meta.title)}</title>
 <style>
-{font_rule}
-@page {{ size: A4; margin: 17mm 15mm 18mm 15mm;
-  @top-right {{ content: "{html.escape(meta.title)[:60]}"; font-family: {head_font}; font-size: 8pt; color: #c3cad2; }}
-  @bottom-center {{ content: counter(page) " / " counter(pages); direction: ltr; font-family: {head_font}; font-size: 8pt; color: #a7b0ba; }}
-  @bottom-right {{ content: "قَطْر"; font-family: {head_font}; font-size: 8pt; color: #d9a05b; }} }}
+@page {{ size: A4; margin: 18mm 16mm 20mm 16mm;
+  @bottom-center {{ content: counter(page); font-family: {FONT_HEAD}; font-size: 8.5pt; color: #93a1b1; }} }}
 * {{ box-sizing: border-box; }}
-body {{ font-family: {body_font}; font-size: 11.5pt; line-height: 2.0; color: #1b2430; margin: 0; }}
-.cover {{ background: linear-gradient(135deg, #2b1608 0%, #7a3c12 55%, #c9752a 100%); color: #fff;
-  border-radius: 16px; padding: 22px 24px 20px 24px; margin-bottom: 16px; }}
-.kicker {{ font-family: {head_font}; font-size: 8.5pt; letter-spacing: 3px; opacity: .8; margin-bottom: 10px; }}
-h1 {{ font-family: {head_font}; font-size: 20pt; line-height: 1.35; margin: 0 0 14px 0; font-weight: 700; }}
-.chip {{ display: inline-block; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.3);
-  border-radius: 20px; padding: 3px 12px; margin-left: 8px; font-family: {head_font}; font-size: 8.5pt; }}
-.terms {{ background: #fff8ef; border: 1px solid #f2dcc0; border-radius: 12px; padding: 12px 16px 14px 16px;
-  margin-bottom: 20px; }}
-.terms-head {{ font-family: {head_font}; font-size: 9pt; color: #9a5a1a; margin-bottom: 8px; letter-spacing: .5px; }}
-.tchip {{ display: inline-block; background: #fff; border: 1px solid #e8cba6; color: #7a3c12;
-  border-radius: 14px; padding: 2px 9px; margin: 0 0 5px 5px; font-size: 8.5pt; }}
-section {{ margin-bottom: 14px; }}
-.sechead {{ display: block; break-after: avoid; margin: 0 -16px 10px -16px; padding: 7px 16px 7px 16px;
-  border-radius: 0 12px 0 0; color: #fff; overflow: hidden; }}
-.secnum {{ display: inline-block; background: rgba(255,255,255,.22); color: #fff; border-radius: 8px;
-  padding: 1px 9px; font-family: {head_font}; font-size: 9pt; margin-left: 7px; font-weight: 700; }}
-.seclabel {{ font-family: {head_font}; font-size: 10pt; color: #fff; }}
-.secc {{ float: left; font-family: {head_font}; font-size: 8.5pt; color: rgba(255,255,255,.85); }}
-p {{ margin: 0 0 9px 0; text-align: right; }}
-.key {{ font-weight: 700; padding: 1px 6px; border-radius: 6px; }}
-.term {{ unicode-bidi: isolate; white-space: nowrap; }}
-.ltr {{ unicode-bidi: isolate; }}
+body {{ font-family: {FONT_BODY}; font-size: 11.5pt; line-height: 1.95; color: #1c2530; margin: 0; }}
+.cover {{ background: linear-gradient(135deg, #0d3b4f 0%, #146b6b 100%); color: #fff;
+  border-radius: 14px; padding: 20px 22px 18px 22px; margin-bottom: 22px; }}
+.kicker {{ font-family: {FONT_HEAD}; font-size: 9pt; letter-spacing: 2px; opacity: .85; margin-bottom: 8px; }}
+h1 {{ font-family: {FONT_HEAD}; font-size: 19pt; line-height: 1.4; margin: 0 0 12px 0; font-weight: 700; }}
+.chip {{ display: inline-block; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.25);
+  border-radius: 20px; padding: 3px 12px; margin-left: 8px; font-family: {FONT_HEAD}; font-size: 9pt; }}
+.ltr {{ unicode-bidi: isolate; white-space: nowrap; }}
+section {{ margin-bottom: 6px; }}
+p {{ margin: 0 0 10px 0; text-align: right; }}
+.mark {{ font-family: {FONT_HEAD}; font-size: 9pt; color: #0f6b62; background: #e7f4f1; border: 1px solid #c6e6df;
+  border-radius: 18px; padding: 3px 12px; display: inline-block; margin: 16px 0 10px 0; }}
+.dot {{ display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: #0f6b62;
+  margin-left: 6px; vertical-align: 1px; }}
 </style></head><body>
-<div class="cover"><div class="kicker">تفريغ محاضرة · قَطْر</div>
+<div class="cover"><div class="kicker">تفريغ محاضرة</div>
 <h1>{_protect_latin(meta.title)}</h1><div>{chips}</div></div>
-{terms_block}
 {''.join(blocks)}
 </body></html>"""
     HTML(string=document).write_pdf(str(path))

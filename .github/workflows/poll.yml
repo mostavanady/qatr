@@ -4,12 +4,11 @@ on:
   repository_dispatch:
     types: [qatr_job]
   schedule:
-    - cron: "0 3 * * *"   # once a day, cheap insurance; repository_dispatch is the real trigger
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
-# One group per recording, so several lectures run at the same time.
 concurrency:
-  group: qatr-${{ github.event.client_payload.id || github.run_id }}
+  group: qatr
   cancel-in-progress: false
 
 permissions:
@@ -85,7 +84,6 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
-          QATR_EXPORT_KEY: ${{ github.event.client_payload.export_key }}
           JOB_PAYLOAD: ${{ toJson(github.event.client_payload) }}
         run: |
           printf '%s' "$JOB_PAYLOAD" > /tmp/job.json

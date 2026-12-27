@@ -23,15 +23,6 @@ def _cfg() -> Config:
     return Config.from_env()
 
 
-VALID_FORMATS = ("pdf", "docx", "txt", "srt")
-
-
-def formats_for(job: dict) -> tuple[str, ...] | None:
-    """The single format he picked with the buttons, or None to keep the default."""
-    chosen = (job.get("fmt") or "").strip().lower()
-    return (chosen,) if chosen in VALID_FORMATS else None
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="qatr", description=f"{DISPLAY_NAME} - Arabic lecture transcription")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -102,15 +93,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "job":
             job = json.loads(Path(args.payload_file).read_text(encoding="utf-8"))
             job.setdefault("created_at", "")
-            chosen = formats_for(job)
-            if chosen:
-                cfg.output_formats = chosen        # send only what he asked for
             store.set_status(job["id"], "running")
             process_job(cfg, store, job, tg=tg, engine=engine)
             processed = 1
         else:
             for _ in range(args.max_jobs):
-                job = store.claim_next(600)   # only jobs a dispatch has not started
+                job = store.claim_next()
                 if job is None:
                     break
                 process_job(cfg, store, job, tg=tg, engine=engine)
@@ -167,8 +155,9 @@ def main(argv: list[str] | None = None) -> int:
                 chunk = Path(tmp) / f"c{index}.mp3"
                 extract_chunk(source, start, length, chunk)
                 raw = engine.transcribe(chunk, length, vocab.english)
-                texts.append(raw)
-                timed.append((start, start + length, raw))
+                rewritten, _ = vocab.rewrite(raw)
+                texts.append(rewritten)
+                timed.append((start, start + length, rewritten))
         from .stitch import dedupe_join
 
         text = dedupe_join(texts)

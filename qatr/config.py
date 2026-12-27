@@ -47,12 +47,8 @@ class Config:
     cf_account_id: str = ""
     cf_api_token: str = ""
     engine: str = "gemini"                 # gemini | groq | cloudflare | whisper
-    transcribe_model: str = "gemini-3.1-flash-lite"
-    summary_model: str = "gemini-3.8-flash"
-    repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
-    stage2_model: str = "gemini-2.5-flash"      # STAGE2_MODEL: it fixes the terms, the lite one does not
-    stage2_provider: str = "gemini"             # STAGE2_PROVIDER: gemini | cf
-    stage2_clean: bool = True                   # a guarded cleaning pass after the terms
+    transcribe_model: str = "gemini-transcribe-1"
+    summary_model: str = "gemini-3.5-flash-lite"
     # Queue storage
     d1_account_id: str = ""
     d1_database_id: str = ""
@@ -62,9 +58,9 @@ class Config:
     # Pipeline
     work_dir: Path = Path("/tmp/qatr")
     terms_file: Path = DEFAULT_TERMS
-    max_minutes: int = 0        # 0 = no cap: a lecture of any length is split into parts
+    max_minutes: int = 120
     max_file_mb: int = BOT_API_DOWNLOAD_LIMIT_MB
-    chunk_seconds: int = 300         # 5-minute pieces: two tries stay under the free token limit: short enough that a model never truncates one
+    chunk_seconds: int = 2400
     keep_audio: bool = False
     # Delivery
     output_formats: tuple[str, ...] = ("txt", "srt", "docx", "pdf")
@@ -93,12 +89,8 @@ class Config:
             cf_account_id=_env("CF_ACCOUNT_ID"),
             cf_api_token=_env("CF_API_TOKEN"),
             engine=engine,
-            transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-3.1-flash-lite"),
-            summary_model=_env("SUMMARY_MODEL", "gemini-3.8-flash"),
-            repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
-            stage2_model=_env("STAGE2_MODEL", "gemini-2.5-flash"),
-            stage2_provider=(_env("STAGE2_PROVIDER", "gemini") or "gemini").lower(),
-            stage2_clean=_env("STAGE2_CLEAN", "1") not in ("0", "false", "False"),
+            transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-transcribe-1"),
+            summary_model=_env("SUMMARY_MODEL", "gemini-3.5-flash-lite"),
             d1_account_id=_env("D1_ACCOUNT_ID"),
             d1_database_id=_env("D1_DATABASE_ID"),
             d1_api_token=_env("D1_API_TOKEN"),
@@ -106,9 +98,9 @@ class Config:
             sqlite_path=Path(_env("SQLITE_PATH", str(work / "jobs.db"))),
             work_dir=work,
             terms_file=Path(_env("TERMS_FILE", str(DEFAULT_TERMS))),
-            max_minutes=max(0, _env_int("MAX_MINUTES", 0)),
+            max_minutes=max(1, _env_int("MAX_MINUTES", 120)),
             max_file_mb=max(BOT_API_DOWNLOAD_LIMIT_MB, _env_int("MAX_FILE_MB", BOT_API_DOWNLOAD_LIMIT_MB)),
-            chunk_seconds=min(600, max(180, _env_int("CHUNK_SECONDS", 300))),
+            chunk_seconds=max(600, _env_int("CHUNK_SECONDS", 2400)),
             keep_audio=_env("KEEP_AUDIO", "0") in ("1", "true", "yes"),
             output_formats=tuple(
                 f.strip() for f in _env("OUTPUT_FORMATS", "txt,srt,docx,pdf").split(",") if f.strip()

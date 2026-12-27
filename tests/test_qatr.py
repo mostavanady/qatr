@@ -45,7 +45,6 @@ class FakeTelegram:
         self.source = source
         self.messages: list[str] = []
         self.documents: list[tuple[str, int]] = []
-        self.captions: list[str | None] = []
         self.edits: list[str] = []
 
     def get_file(self, file_id: str):
@@ -65,7 +64,6 @@ class FakeTelegram:
 
     def send_document(self, chat_id, path: Path, filename=None, caption=None):
         self.documents.append((Path(path).name, Path(path).stat().st_size))
-        self.captions.append(caption)
         return {"ok": True}
 
 
@@ -102,11 +100,7 @@ def test_pipeline(tmp: Path) -> None:
     for ext in ("txt", "srt", "docx", "pdf"):
         check(f"{ext} delivered", any(n.endswith("." + ext) for n in names), str(names))
     check("progress was reported", len(tg.messages) >= 2, f"{len(tg.messages)} messages")
-    check("captions carry the format name only",
-          all(c in ("PDF", "Word", "نص", "ترجمة") for c in tg.captions), str(tg.captions))
-    check("no completion commentary is sent",
-          not any(("خلصت" in m) or ("كلمة" in m) or ("المصطلحات" in m) for m in tg.messages),
-          str(tg.messages))
+    check("final message is a completion", any("خلصت" in m for m in tg.messages))
 
     stored = store.get(job_id)
     check("status in the database", stored["status"] == "done", stored["status"])
@@ -191,39 +185,9 @@ def test_store(tmp: Path) -> None:
     check("user stats count the jobs", store.stats(1)["total"] == 2, str(store.stats(1)))
 
 
-def test_formats_for() -> None:
-    from qatr.cli import formats_for
-
-    check("a picked format wins", formats_for({"fmt": "pdf"}) == ("pdf",), str(formats_for({"fmt": "pdf"})))
-    check("word is a valid pick", formats_for({"fmt": "docx"}) == ("docx",))
-    check("junk falls back to the default", formats_for({"fmt": "exe"}) is None)
-    check("no pick falls back to the default", formats_for({}) is None)
-
-
-def test_chosen_format_only(tmp: Path) -> None:
-    """When he picks one format, only that one is delivered."""
-    audio = tmp / "one.mp3"
-    make_audio(audio, 60)
-    store = SQLiteStore(tmp / "one.db")
-    store.add_user(7, "mostafa")
-    store.enqueue(7, 7, "mostafa", file_id="f7", file_name="lecture.mp3",
-                  file_size=audio.stat().st_size, message_id=1)
-    job = store.claim_next()
-    cfg = Config(bot_token="x", work_dir=tmp / "work2", sqlite_path=tmp / "one.db",
-                 chunk_seconds=120, output_formats=("pdf",))
-    (tmp / "work2").mkdir(exist_ok=True)
-    tg = FakeTelegram(audio)
-    process_job(cfg, store, job, tg=tg, engine=FakeEngine())
-    names = [n for n, _ in tg.documents]
-    check("exactly one file delivered", len(names) == 1, str(names))
-    check("the chosen format was delivered", bool(names) and names[0].endswith(".pdf"), str(names))
-
-
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="qatr-test-"))
     try:
-        test_formats_for()
-        test_chosen_format_only(tmp)
         print("— terms —")
         test_term_rewriting_in_output(tmp)
         print("— formats —")

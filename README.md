@@ -29,14 +29,8 @@ still runs `qatr/cli.py drain` as a safety net for a dispatch that never landed.
 The old polling shape (`qatr/poll.py`, `state/queue.json`) is kept as a
 fallback for the case where no Worker is deployed.
 
-A self-hosted Bot API server (built once into the Actions cache, started by the
-workflow when `API_ID`/`API_HASH` are set) lifts Telegram's 20 MB bot download
-cap to 2 GB. If that server does not come up, the run falls back to the cloud
-API on its own.
-
-Limits, plainly: without the local server a bot can only fetch files up to
-20 MB, so a long lecture arrives as a Voice Note, a share link, or a file up to
-2 GB with the server running;
+Limits, plainly: a bot can only fetch files up to 20 MB (Telegram's cap), so a
+long lecture arrives as a Voice Note (Telegram compresses those) or as a link;
 the free Gemini allowance is about 300 requests a day, roughly 100 two-hour
 lectures.
 
