@@ -363,7 +363,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         try:
             from . import llm_fmt
 
-            outline = llm_fmt.format_transcript(text)
+            # the model needs the times: each paragraph goes in with its [mm:ss]
+            outline = llm_fmt.format_transcript(_with_timecodes(parts))
             pairs = [(ar, en) for ar, en in (outline.get("terms") or {}).items()]
             if pairs:
                 text, applied = termsfix.apply(text, pairs)

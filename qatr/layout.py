@@ -126,25 +126,38 @@ def _paragraphs(text: str) -> list[str]:
 
 
 def _meta_outline(meta, duration: float):
-    """(title, sections) from the model answer, with times spread over the lecture.
+    """(title, sections) from the model answer, on the times it reported.
 
-    The model returns the headings in order but without time ranges, so each
-    section gets an equal share of the lecture and each subtitle an equal share
-    of its section. The text then falls under the heading that covers its time.
+    The model sees the transcript with a [mm:ss] on every paragraph and returns
+    the time each heading starts at. When any section comes back without a
+    usable time, the whole outline falls back to equal shares of the lecture:
+    a heading in the wrong place is worse than an even cut.
     """
     outline = getattr(meta, "outline", None) or {}
     items = [item for item in (outline.get("sections") or []) if item.get("title")]
     if not items:
         return None
+    starts = [item.get("start") for item in items]
+    timed = all(isinstance(value, (int, float)) and value >= 0 for value in starts)
+    if timed:
+        starts = sorted(max(0.0, min(float(value), duration)) for value in starts)
     step = duration / max(len(items), 1)
     sections = []
     for index, item in enumerate(items):
-        start = index * step
-        children = [str(c).strip() for c in (item.get("children") or []) if str(c).strip()]
+        start = starts[index] if timed else index * step
+        end = (starts[index + 1] if index + 1 < len(starts) else duration) if timed \
+            else start + step
+        span = max(end - start, 1.0)
+        children = [child for child in (item.get("children") or []) if child.get("title")]
         subs = []
         if children:
-            child_step = step / max(len(children), 1)
-            subs = [(start + position * child_step, title) for position, title in enumerate(children)]
+            child_step = span / max(len(children), 1)
+            for position, child in enumerate(children):
+                child_start = child.get("start")
+                if not isinstance(child_start, (int, float)) or not start <= child_start < end:
+                    child_start = start + position * child_step
+                subs.append((float(child_start), str(child["title"]).strip()))
+            subs.sort(key=lambda pair: pair[0])
         sections.append((start, str(item["title"]).strip(), subs))
     return (outline.get("title") or None), sections
 
