@@ -1,0 +1,92 @@
+name: qetar-regen
+
+on:
+  push:
+    branches: [qetar]
+    paths:
+      - "regen-trigger.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  regen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet -r requirements.txt
+      - name: Cache the local Bot API server
+        uses: actions/cache@v4
+        with:
+          path: ~/tba/bin
+          key: telegram-bot-api-v1
+      - name: Local Bot API server
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+        run: |
+          BIN="$HOME/tba/bin/telegram-bot-api"
+          mkdir -p /tmp/tba-data
+          "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
+          for i in $(seq 1 120); do
+            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
+              echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Rebuild the PDF and TXT without sending anything
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FILE_ID: ${{ vars.QETAR_TEST_FILE_ID }}
+        run: |
+          python - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          from qatr.config import Config
+          from qatr.telegram import Telegram
+          from qatr.worker import process_job
+
+          cfg = Config.from_env()
+          real = Telegram(cfg.bot_token)
+          out = Path("/tmp/out"); out.mkdir(exist_ok=True)
+
+          class Capture:
+              def send_message(self, chat_id, text, reply_markup=None):
+                  print("STATUS MESSAGE:", text[:160].replace("\n", " "), flush=True)
+                  return {}
+              def send_document(self, chat_id, path, filename=None, caption=None):
+                  dest = out / (filename or Path(path).name)
+                  shutil.copy(path, dest)
+                  print("FILE:", dest.name, dest.stat().st_size, flush=True)
+                  return {}
+              def get_file(self, file_id):
+                  return real.get_file(file_id)
+              def download(self, file_path, dest):
+                  return real.download(file_path, dest)
+
+          class Store:
+              def set_status(self, *args, **kwargs):
+                  print("STATUS:", args, kwargs, flush=True)
+
+          job = {"id": "regen0000000001", "chat_id": 0, "file_id": os.environ["FILE_ID"],
+                 "file_name": "First aid lec8 airwaymanagment.mp3", "created_at": ""}
+          print("result:", process_job(cfg, Store(), job, tg=Capture()), flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lecture-files
+          path: /tmp/out/
