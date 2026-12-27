@@ -141,8 +141,8 @@ jobs:
         if: github.event_name == 'repository_dispatch'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_ROCKET }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.ROCKET_CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.ROCKET_CF_API_TOKEN }}
           KV_NAMESPACE_ID: ${{ vars.ROCKET_KV_ID }}
           ENGINE: tinyasr
           BOT_NAME_EN: Rocket
