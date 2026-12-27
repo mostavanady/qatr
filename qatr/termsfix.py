@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 
 log = logging.getLogger("qatr.termsfix")
 
@@ -55,14 +56,63 @@ def parse_pairs(raw: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def apply(text: str, pairs: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
-    """Swap each pair only where that exact fragment stands alone in the text."""
+COMMON_PATH = Path(__file__).resolve().parent.parent / "data" / "arabic_common.txt"
+_ARABIC = re.compile(r"[\u0621-\u064a]")
+
+
+def _load_common(path: Path = COMMON_PATH) -> set[str]:
+    """The most frequent Arabic words: never rewritten, whatever a model says."""
+    words: set[str] = set()
+    if not path.exists():
+        return words
+    for line in path.read_text(encoding="utf-8").splitlines():
+        word = line.strip()
+        if word:
+            words.add(word)
+    return words
+
+
+_COMMON = _load_common()
+MIN_ARABIC_LETTERS = 5
+
+
+def _letters(text: str) -> int:
+    return len(_ARABIC.findall(text))
+
+
+def _allowed(arabic: str, curated: set[str]) -> tuple[bool, str]:
+    """(may this pair replace the text, why not when it may not)."""
+    words = arabic.split()
+    bare = [w.strip(".,،؟!:؛\"')(") for w in words]
+    if any(word in _COMMON for word in bare):
+        return False, "common"
+    if len(words) == 1 and _letters(arabic) < MIN_ARABIC_LETTERS and arabic not in curated:
+        return False, "short"
+    return True, ""
+
+
+def apply(text: str, pairs: list[tuple[str, str]],
+          curated: set[str] | None = None) -> tuple[str, list[tuple[str, str]]]:
+    """Swap each pair only where that exact fragment stands alone in the text.
+
+    A replacement is refused when the Arabic side is an ordinary Arabic word or
+    a short word that is not in the reviewed dictionary: a wrong English word
+    in the middle of an Arabic sentence costs more than the term it restores.
+    """
+    curated = curated or set()
     applied: list[tuple[str, str]] = []
+    refused = {"common": 0, "short": 0}
     for ar, en in sorted(pairs, key=lambda pair: len(pair[0]), reverse=True):
+        ok, why = _allowed(ar, curated)
+        if not ok:
+            refused[why] = refused.get(why, 0) + 1
+            continue
         pattern = r"(?<![\u0600-\u06ff])" + re.escape(ar) + r"(?![\u0600-\u06ff])"
         if re.search(pattern, text):
             text = re.sub(pattern, en, text)
             applied.append((ar, en))
+    log.info("term map: %d applied, refused %d common and %d short",
+             len(applied), refused.get("common", 0), refused.get("short", 0))
     return text, applied
 
 

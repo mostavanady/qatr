@@ -360,6 +360,7 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         # and nothing else; when it fails the rules outline and the lexicon
         # still produce the same document.
         outline = None
+        vocab = Vocabulary.load(cfg.terms_file)
         try:
             from . import llm_fmt
 
@@ -367,7 +368,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             outline = llm_fmt.format_transcript(_with_timecodes(parts))
             pairs = [(ar, en) for ar, en in (outline.get("terms") or {}).items()]
             if pairs:
-                text, applied = termsfix.apply(text, pairs)
+                curated = set(vocab.variant_map) if vocab is not None else set()
+                text, applied = termsfix.apply(text, pairs, curated)
                 log.info("model term map: %d pairs, %d applied, Latin %.1f%%",
                          len(pairs), len(applied), termfix.latin_share(text))
         except Exception:                # noqa: BLE001 - the local path must still run
