@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     local = sub.add_parser("transcribe", help="transcribe a local file")
     local.add_argument("file")
     local.add_argument("--out", default=None)
-    local.add_argument("--engine", default=None, choices=["gemini", "groq", "cloudflare", "whisper"])
+    local.add_argument("--engine", default=None, choices=["gemini", "groq", "cloudflare", "whisper", "tinyasr"])
     local.add_argument("--formats", default=None, help="txt,srt,docx,pdf")
 
     hook = sub.add_parser("webhook", help="set or delete the Telegram webhook")
@@ -172,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         from .stitch import dedupe_join
 
         text = dedupe_join(texts)
-        meta = DocMeta.now(source.stem, duration, mode="verbatim", model=getattr(engine, "name", cfg.engine))
+        words = len([w for w in text.split() if not w.startswith("[")])
+        meta = DocMeta.now(source.stem, duration, mode="verbatim",
+                           model=getattr(engine, "name", cfg.engine), words=words)
         meta.terms = tuple(vocab.detect_english(text))
         written = []
         if "txt" in cfg.output_formats:

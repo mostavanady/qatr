@@ -23,12 +23,13 @@ from pathlib import Path
 
 from .audio import (AudioError, detect_silences, extract_chunk, has_audio, is_quiet,
                     plan_chunks, probe_duration)
-from .config import Config
+from .config import BOT_API_DOWNLOAD_LIMIT_MB, Config
 from .engines import QuotaError
 from .formats import DocMeta, _clock, write_pdf, write_txt
 from .stitch import dedupe_join
 from .telegram import Telegram, TelegramError
-from . import engines, termsfix
+from . import engines, termfix, termsfix
+from .terms import Vocabulary
 
 log = logging.getLogger("qatr.worker")
 
@@ -58,11 +59,47 @@ def _engine_for(cfg: Config):
     """The transcription engine this deployment uses."""
     if cfg.engine == "groq":
         return engines.GroqEngine(cfg, cfg.groq_api_key)
+    if cfg.engine == "tinyasr":
+        from .tinyasr_engine import TinyASREngine
+
+        return TinyASREngine(cfg)
     return engines.GeminiEngine(cfg, cfg.gemini_api_key)
 
 
 def _fetch_source(cfg: Config, job: dict, tg: Telegram, dest: Path) -> Path:
-    """Download the recording Telegram is holding for this job."""
+    """Download the recording Telegram is holding for this job.
+
+    A job carries a Telegram file_id. A job with a direct link instead (a Drive
+    file, or a test fixture) is fetched over HTTP: the same bytes, so everything
+    downstream is unchanged.
+    """
+    if not job.get("file_id"):
+        url = (job.get("source_url") or "").strip()
+        if not url:
+            raise AudioError("the job has neither a file nor a link")
+        import requests
+
+        from .links import USER_AGENT, direct_urls
+
+        limit = max(cfg.max_file_mb, BOT_API_DOWNLOAD_LIMIT_MB) * 1024 * 1024
+        for candidate in direct_urls(url) or [url]:
+            with requests.get(candidate, stream=True, timeout=120, allow_redirects=True,
+                              headers={"User-Agent": USER_AGENT}) as response:
+                if response.status_code != 200:
+                    continue
+                if (response.headers.get("content-type") or "").lower().startswith("text/html"):
+                    continue
+                written = 0
+                with dest.open("wb") as handle:
+                    for piece in response.iter_content(1 << 20):
+                        written += len(piece)
+                        if written > limit:
+                            raise AudioError(f"the file is larger than {limit // (1024 * 1024)} MB")
+                        handle.write(piece)
+                if written:
+                    log.info("downloaded %s from a link: %.1f MB", url[:60], written / 1e6)
+                    return dest
+        raise AudioError("could not download the link")
     file_path, _size = tg.get_file(job["file_id"])
     return tg.download(file_path, dest)
 
@@ -115,8 +152,9 @@ def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
     chunk = work / f"span_{tag}.mp3"
     extract_chunk(source, start, length, chunk)
     try:
-        with ThreadPoolExecutor(max_workers=ATTEMPTS) as pool:
-            texts = list(pool.map(lambda _i: _attempt(engine, chunk, length), range(ATTEMPTS)))
+        attempts = 1 if getattr(engine, "local", False) else ATTEMPTS
+        with ThreadPoolExecutor(max_workers=attempts) as pool:
+            texts = list(pool.map(lambda _i: _attempt(engine, chunk, length), range(attempts)))
         answer = _best(texts, length)
         rate = _rate(answer, length)
         log.info("span %s: %.1f min, best %s words (%.0f per minute) out of %s tries",
@@ -288,7 +326,13 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
-        text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
+        if getattr(engine, "local", False):
+            # A local model cannot be told to keep English terms, so the curated
+            # dictionary restores them instead of a model call.
+            text, hits = termfix.restore_english_terms(text, Vocabulary.load(cfg.terms_file))
+            log.info("term pass: rules, %d terms restored", len(hits))
+        else:
+            text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
         log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
                  terms_stats.get("terms"), terms_stats.get("latin_before"),
                  terms_stats.get("latin_after"))

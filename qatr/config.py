@@ -9,8 +9,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-NAME_AR = "قَطْر"
-NAME_EN = "Train"
+NAME_AR = os.environ.get("BOT_NAME_AR") or "قَطْر"
+NAME_EN = os.environ.get("BOT_NAME_EN") or "Train"
 DISPLAY_NAME = f"{NAME_EN} | {NAME_AR}"
 
 DEFAULT_TERMS = Path(__file__).resolve().parent.parent / "data" / "medical_terms.json"
@@ -46,7 +46,7 @@ class Config:
     groq_api_key: str = ""
     cf_account_id: str = ""
     cf_api_token: str = ""
-    engine: str = "gemini"                 # gemini | groq | cloudflare | whisper
+    engine: str = "gemini"                 # gemini | groq | cloudflare | whisper | tinyasr
     transcribe_model: str = "gemini-3.1-flash-lite"
     summary_model: str = "gemini-3.8-flash"
     repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
@@ -82,6 +82,7 @@ class Config:
             "groq": _env("GROQ_API_KEY"),
             "cloudflare": _env("CF_API_TOKEN"),
             "whisper": "local",
+            "tinyasr": "local",
         }
         if engine in keys and not keys[engine]:
             raise ConfigError(f"ENGINE={engine} محتاج مفتاحه ({engine.upper()}_API_KEY)")
