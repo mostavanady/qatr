@@ -1,0 +1,42 @@
+name: qetar-kv
+
+on:
+  push:
+    branches: [qetar]
+    paths:
+      - "kv-trigger.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dump the qatr2 queue
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID"
+          NS=d673ebeaf7e14aa58bb3f839bd7001f9
+          curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
+            "$API/storage/kv/namespaces/$NS/keys?limit=1000" > /tmp/keys.json
+          echo "keys: $(jq '.result | length' /tmp/keys.json)"
+          jq -r '.result[].name' /tmp/keys.json > /tmp/names.txt
+          : > /tmp/values.jsonl
+          while read -r name; do
+            v=$(curl -s -H "Authorization: Bearer $CF_API_TOKEN" \
+                 "$API/storage/kv/namespaces/$NS/values/$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$name")")
+            echo "$v" | jq -c --arg key "$name" '. + {key:$key}' >> /tmp/values.jsonl 2>/dev/null || true
+          done < /tmp/names.txt
+          echo "--- status counts ---"
+          jq -s 'group_by(.status // "none") | map({status: (.[0].status // "none"), n: length})' /tmp/values.jsonl
+          echo "--- distinct chats ---"
+          jq -s '[.[].chat_id] | unique | {distinct_chats: length, ids: .}' /tmp/values.jsonl
+          echo "--- errors ---"
+          jq -s '[.[] | select(.status=="failed") | {chat_id, error, file_name, created_at}] | .[0:20]' /tmp/values.jsonl
+          echo "--- still running/pending ---"
+          jq -s '[.[] | select((.status=="running") or (.status=="pending")) | {chat_id, status, created_at, file_name}]' /tmp/values.jsonl
