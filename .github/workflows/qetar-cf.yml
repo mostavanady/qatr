@@ -1,0 +1,31 @@
+name: qetar-cf
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "verify"
+        required: false
+        default: "verify"
+
+permissions:
+  contents: read
+
+jobs:
+  cf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Cloudflare token and inventory
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          set +e
+          echo "account prefix: ${CF_ACCOUNT_ID:0:6}"
+          echo "--- token verify ---"
+          curl -s -H "Authorization: Bearer $CF_API_TOKEN" https://api.cloudflare.com/client/v4/user/tokens/verify | jq -c '{success,errors}'
+          echo "--- workers scripts ---"
+          curl -s -H "Authorization: Bearer $CF_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts" | jq -c '{success,errors,names:[.result[]?|.id]}'
+          echo "--- kv namespaces ---"
+          curl -s -H "Authorization: Bearer $CF_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/storage/kv/namespaces" | jq -c '{success,errors,ns:[.result[]?|{id,title}]}'
