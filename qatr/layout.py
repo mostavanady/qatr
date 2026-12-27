@@ -109,7 +109,15 @@ def _inline(text: str, terms: list[str], glosses: dict[str, str], seen: set[str]
     return "".join(out)
 
 
+_TC = re.compile(r"\[\d{1,2}:\d{2}\]")
+
+
 def _paragraphs(text: str) -> list[str]:
+    """One paragraph per timecode marker: the text stays readable, and a page can
+    break between two of them (a table row cannot break, which is what made a
+    long section disappear)."""
+    if _TC.search(text):
+        return [p.strip() for p in _TC.split(text) if p.strip()]
     blocks = [b.strip() for b in re.split(r"\n{1,}", text) if b.strip()]
     return blocks or ([text.strip()] if text.strip() else [])
 
@@ -189,8 +197,12 @@ def _rules_outline(parts: list[tuple[float, float, str]], duration: float,
         if duration - at < SECTION_MIN_S:
             continue
         cuts.append(at)
-    cuts = sorted(set(cuts)) or [0.0]
-    bounds = cuts + [duration]
+    if len(cuts) < target - 1 and duration > SECTION_MAX_S:
+        # contiguous chunks leave no gap to cut at: spread the cuts evenly
+        step = duration / max(target, 1)
+        cuts = [step * k for k in range(1, max(target, 1))]
+    cuts = [c for c in sorted(set(cuts)) if 0 < c < duration]
+    bounds = [0.0] + cuts + [duration]
     out = []
     for index in range(len(bounds) - 1):
         start, end = bounds[index], bounds[index + 1]
@@ -285,10 +297,10 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
         color = PALETTE[(index - 1) % len(PALETTE)]
         paras = _paragraphs(section.text)
         rows: list[str] = []
+        step = max(15.0, (section.end - section.start) / max(len(paras), 1))
         for n, para in enumerate(paras):
-            gutter = (f'<div class="tc">{clock(section.start + n * 25)}</div>'
-                      if n % TIMECODE_EVERY == 0 else '<div class="tc"></div>')
-            rows.append(f'<tr>{gutter}<td class="cell">{_inline(para, section.terms, glosses, seen_terms)}</td></tr>')
+            gutter = f'<span class="tc">{clock(section.start + n * step)}</span>'
+            rows.append(f'<div class="line">{gutter}<span class="cell">{_inline(para, section.terms, glosses, seen_terms)}</span></div>')
         panel_terms = "".join(f'<span class="tchip">{_escape(t)}</span>' for t in section.terms[:10])
         panel = (f'<aside class="side"><div class="side-head">مصطلحات القسم</div>'
                  f'<div class="side-body">{panel_terms}</div></aside>') if panel_terms else ""
@@ -302,7 +314,7 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
     <span class="bar-time">{clock(section.start)} – {clock(section.end)}</span>
   </div>
   {subs}
-  <div class="body-wrap">{panel}<table class="lines">{''.join(rows)}</table></div>
+  <div class="body-wrap">{panel}<div class="lines">{''.join(rows)}</div></div>
 </section>""")
 
     document = f"""<!DOCTYPE html>
@@ -312,7 +324,8 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
 @page {{
   size: A4; margin: 18mm 16mm 20mm 16mm;
   @top-right {{ content: "{_escape(meta.title)[:55]}"; font-family: {head_font}; font-size: 7.5pt; color: #9aa3ad; }}
-  @bottom-center {{ content: counter(page) " / " counter(pages); font-family: {head_font}; font-size: 8pt; color: #9aa3ad; }}
+  @bottom-center {{ content: counter(page) " / " counter(pages); direction: ltr;
+    font-family: {head_font}; font-size: 8pt; color: #9aa3ad; }}
   @bottom-right {{ content: "{_escape(meta.bot_name or 'صاروخ')}"; font-family: {head_font}; font-size: 8pt; color: #a3542a; }}
 }}
 * {{ box-sizing: border-box; }}
@@ -334,7 +347,8 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
 .toc a {{ text-decoration: none; color: #1c2530; display: block; }}
 .toc-title {{ font-family: {head_font}; }}
 .toc-time {{ color: #6b7480; font-size: 9pt; margin-right: 4mm; direction: ltr; unicode-bidi: isolate; }}
-.toc-page::after {{ content: target-counter(attr(href), page); color: #0f5f57; font-family: {head_font}; }}
+.toc a::after {{ content: target-counter(attr(href), page); float: left; color: #0f5f57;
+  font-family: {head_font}; }}
 .sec {{ margin-bottom: 9mm; }}
 .bar {{ color: #fff; border-radius: 3px 12px 3px 3px; padding: 2.5mm 4mm; margin-bottom: 3mm;
   break-after: avoid; }}
@@ -351,10 +365,11 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
 .side-head {{ font-family: {head_font}; color: #6b7480; font-size: 7.5pt; margin-bottom: 1.5mm; }}
 .tchip {{ display: inline-block; background: #f4f6f8; border: 1px solid #e2e7ec; border-radius: 3px;
   padding: 0 1.5mm; margin: 0 0 1.5mm 0; font-size: 7.5pt; direction: ltr; unicode-bidi: isolate; }}
-.lines {{ width: 100%; border-collapse: collapse; }}
-.tc {{ width: 12mm; color: #9aa3ad; font-size: 7.5pt; font-family: {FONT_MONO};
-  direction: ltr; text-align: left; padding-top: 2.2mm; vertical-align: top; }}
-.cell {{ padding-bottom: 2mm; text-align: right; }}
+.lines {{ width: 100%; }}
+.line {{ display: block; margin-bottom: 2.2mm; }}
+.tc {{ float: left; width: 12mm; color: #9aa3ad; font-size: 7.5pt; font-family: {FONT_MONO};
+  direction: ltr; text-align: left; }}
+.cell {{ display: block; margin-left: 14mm; text-align: right; }}
 .term {{ color: #a3542a; background: rgba(163,84,42,.09); border-radius: 3px; padding: 0 1mm;
   unicode-bidi: isolate; }}
 .gloss {{ color: #6b7480; font-size: 8.5pt; }}
