@@ -1,0 +1,10 @@
+name = "rocket-llm"
+main = "llm-worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[ai]
+binding = "AI"
+
+[vars]
+LLM_SECRET = "IptSLcswc3WWPIC6PVYaM5Jol33qbvGX"
