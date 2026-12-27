@@ -1,12 +1,10 @@
 name: qetar-cf
 
 on:
-  workflow_dispatch:
-    inputs:
-      action:
-        description: "verify"
-        required: false
-        default: "verify"
+  push:
+    branches: [qetar]
+    paths:
+      - "cf-trigger.txt"
 
 permissions:
   contents: read
