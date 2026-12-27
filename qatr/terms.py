@@ -22,6 +22,10 @@ DEFAULT_TERMS = Path(__file__).resolve().parent.parent / "data" / "medical_terms
 DEFAULT_LEXICON = Path(__file__).resolve().parent.parent / "data" / "lexicon_terms.txt"
 # Exact Arabic spellings heard on real recordings, per English term.
 DEFAULT_VARIANTS = Path(__file__).resolve().parent.parent / "data" / "term_variants.txt"
+# A large public list of English medical words (see data/README-terms.md):
+# no Arabic variants and no glosses, only the word, so the phonetic matcher has
+# thousands of terms to recognise instead of a few hundred.
+DEFAULT_WORDLIST = Path(__file__).resolve().parent.parent / "data" / "medical_wordlist.txt"
 
 _AR_DIACRITICS = dict.fromkeys(map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None)
 _TOKEN = re.compile(r"[^\s]+")
@@ -83,6 +87,18 @@ def _merge_variants(entries: list[dict], path: Path) -> list[dict]:
     return entries
 
 
+def _merge_wordlist(entries: list[dict], path: Path) -> list[dict]:
+    """Add the big public word list, after everything curated."""
+    seen = {entry["en"].lower() for entry in entries}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        term = line.strip().lower()
+        if not term or term in seen:
+            continue
+        seen.add(term)
+        entries.append({"en": term, "ar": [], "gloss": ""})
+    return entries
+
+
 class Vocabulary:
     def __init__(self, terms: list[dict]):
         self.terms = terms
@@ -90,13 +106,18 @@ class Vocabulary:
         self.max_words = 1
         for entry in terms:
             english = entry["en"]
-            for variant in entry.get("ar", []) + [english]:
+            # the big word list carries no Arabic variants, so its English name
+            # must not go into the variant index: that index is matched by
+            # sound, and tens of thousands of extra keys make it useless
+            spellings = entry.get("ar", []) + ([english] if entry.get("ar") else [])
+            for variant in spellings:
                 key = normalize_arabic(variant)
                 if not key:
                     continue
                 self.variant_map.setdefault(key, english)
                 self.max_words = max(self.max_words, len(key.split()))
         self.english = [t["en"] for t in terms]
+        self.curated_count = len(self.english)
         # A short Arabic gloss, only where the dictionary carries one: the PDF
         # shows it the first time a term appears, and never invents one.
         self.glosses: dict[str, str] = {
@@ -119,7 +140,14 @@ class Vocabulary:
             cleaned = _merge_lexicon(cleaned, Path(lexicon))
         if DEFAULT_VARIANTS.exists():
             cleaned = _merge_variants(cleaned, DEFAULT_VARIANTS)
-        return cls(cleaned)
+        curated = len(cleaned)
+        if DEFAULT_WORDLIST.exists():
+            cleaned = _merge_wordlist(cleaned, DEFAULT_WORDLIST)
+        vocab = cls(cleaned)
+        # everything before the big list is curated: only those terms are
+        # matched by sound, the rest must match a generated spelling exactly
+        vocab.curated_count = curated
+        return vocab
 
     def prompt(self, max_chars: int = 850) -> str:
         """Whisper's prompt window is small; a comma list of terms is enough."""

@@ -273,13 +273,23 @@ class Term:
 
 
 class Lexicon:
-    """Terms indexed by word count and by their first word."""
+    """Two indexes: exact spellings for every term, sound for the curated ones.
 
-    def __init__(self, terms: list[str]):
+    With tens of thousands of words, a near-match against all of them would be
+    both slow and wrong. So the big list is matched only on a generated spelling
+    (exact), and the curated terms - the ones somebody chose for this work - are
+    also matched by consonant sound.
+    """
+
+    def __init__(self, terms: list[str], curated: int | None = None):
         self.by_words: dict[int, list[Term]] = {}
+        self.exact: dict[str, Term] = {}
+        self.curated: list[Term] = []
+        self.curated_by_len: dict[int, list[Term]] = {}
         self.max_words = 1
         seen: set[str] = set()
-        for raw in terms:
+        limit = len(terms) if curated is None else max(0, curated)
+        for position, raw in enumerate(terms):
             name = raw.strip()
             if not name or name.lower() in seen:
                 continue
@@ -293,14 +303,22 @@ class Lexicon:
             if len(keys) == 1 and len(keys[0]) < 2:
                 continue
             term = Term(en=name, keys=keys, shapes=shapes, joined="".join(keys))
-            self.by_words.setdefault(len(keys), []).append(term)
-            self.max_words = max(self.max_words, len(keys))
+            if len(keys) > 1:
+                self.by_words.setdefault(len(keys), []).append(term)
+                self.max_words = max(self.max_words, len(keys))
+            else:
+                for shape in shapes[0]:
+                    self.exact.setdefault(shape, term)
+            if position < limit:
+                self.curated.append(term)
+                self.max_words = max(self.max_words, len(keys))
+                for shape in shapes[0]:
+                    self.curated_by_len.setdefault(len(shape), []).append(term)
 
     @classmethod
     def from_vocabulary(cls, vocab: Vocabulary) -> "Lexicon":
-        return cls(list(vocab.english))
+        return cls(list(vocab.english), curated=getattr(vocab, "curated_count", None))
 
-    # -- the two tests ---------------------------------------------------
     @staticmethod
     def _by_shape(got: str, term: Term, index: int) -> float:
         best = 0.0
@@ -315,8 +333,6 @@ class Lexicon:
         want = term.keys[index]
         if len(want) >= 3 and len(got) >= 3 and want[0] != got[0]:
             return 0.0
-        # the same consonants in a much shorter word are a different word:
-        # "لكم" carries the key of leukemia and is not leukemia
         shapes = term.shapes[index]
         shortest = min(len(s) for s in shapes)
         longest = max(len(s) for s in shapes)
@@ -324,24 +340,24 @@ class Lexicon:
             return 0.0
         return _score(got, want)
 
+    def _exact_hit(self, shape: str) -> Term | None:
+        term = self.exact.get(shape)
+        if term is not None:
+            return term
+        return None
+
     def lookup(self, words: list[str]) -> tuple[Term, float, str] | None:
-        """(term, score, how) for this window of Arabic words, or None."""
         size = len(words)
-        terms = self.by_words.get(size)
-        if not terms:
-            return None
         shapes = [ar_shape(w) for w in words]
         keys = [ar_key(w) for w in words]
         if not all(shapes) or not all(keys):
             return None
+        if size == 1:
+            term = self._exact_hit(shapes[0])
+            if term is not None:
+                return term, 1.0, "shape"
         best: tuple[float, Term, str] | None = None
-        first = keys[0]
-        for term in terms:
-            head = term.keys[0]
-            if head[0] != first[0] and abs(len(head) - len(first)) > 2:
-                continue
-            if abs(len(head) - len(first)) > _cap(min(len(head), len(first))):
-                continue
+        for term in self._candidates(size, keys, shapes):
             shape_score = 0.0
             key_score = 0.0
             ok_shape = True
@@ -378,12 +394,26 @@ class Lexicon:
                 if best is None or score > best[0]:
                     best = (score, term, "key")
             elif ok_key and size == 1 and len(keys[0]) >= MIN_KEY:
-                score = key_score
-                if best is None or score > best[0]:
-                    best = (score, term, "key")
+                if best is None or key_score > best[0]:
+                    best = (key_score, term, "key")
         if best is None:
             return None
         return best[1], best[0], best[2]
+
+    def _candidates(self, size: int, keys: list[str], shapes: list[str]):
+        """The curated terms worth comparing with this window."""
+        if size == 1:
+            length = len(shapes[0])
+            seen: set[int] = set()
+            out = []
+            for near in (length, length - 1, length + 1, length - 2, length + 2):
+                for term in self.curated_by_len.get(near, ()):
+                    if id(term) in seen:
+                        continue
+                    seen.add(id(term))
+                    out.append(term)
+            return out
+        return self.by_words.get(size, ())
 
 
 def restore(text: str, vocab: Vocabulary) -> tuple[str, list[TermHit]]:
