@@ -1,0 +1,28 @@
+name: models-probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  models: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call GitHub Models with the workflow token
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          token = os.environ["GITHUB_TOKEN"]
+          body = json.dumps({"model": "openai/gpt-4o-mini",
+                             "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\": true}"}],
+                             "max_tokens": 30, "temperature": 0}).encode()
+          req = urllib.request.Request("https://models.github.ai/inference/chat/completions",
+                                       data=body, method="POST",
+                                       headers={"Authorization": f"Bearer {token}",
+                                                "Content-Type": "application/json"})
+          with urllib.request.urlopen(req, timeout=60) as r:
+              print("status", r.status)
+              print(r.read().decode()[:400])
+          PY
