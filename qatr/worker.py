@@ -38,6 +38,10 @@ MESSAGES = {
     "quota": "في ضغط على البوت دلوقتي، استنى شوية وجرّب تاني",
     "gap": ("الجزء من الدقيقة {where} في التسجيل مش اتفهم.\n"
             "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
+    "download": ("مش عارف أنزّل الملف من تليجرام دلوقتي — ده بيحصل لو الملف كبير "
+                 "أو السيرفر مشغول.\nابعت الملف تاني بعد دقيقة 🙏"),
+    "temporary": ("حصلت مشكلة مؤقتة عندي وأنا بفرّغ التسجيل.\n"
+                  "ابعت التسجيل تاني بعد شوية 🙏"),
 }
 
 FLOOR = 40                 # below this a piece carries no usable speech
@@ -300,11 +304,13 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
     except QuotaError:
         return stop("quota", MESSAGES["quota"])
-    except (TelegramError, AudioError) as exc:
-        return stop(str(exc)[:300], MESSAGES["unclear"])
+    except TelegramError as exc:
+        return stop(f"download: {str(exc)[:300]}", MESSAGES["download"])
+    except AudioError as exc:
+        return stop(f"audio: {str(exc)[:300]}", MESSAGES["not_audio"])
     except Exception as exc:             # noqa: BLE001 - a job must never vanish silently
         log.exception("job %s failed", job["id"])
-        return stop(repr(exc)[:300], MESSAGES["unclear"])
+        return stop(repr(exc)[:300], MESSAGES["temporary"])
     finally:
         if not cfg.keep_audio:
             shutil.rmtree(work, ignore_errors=True)

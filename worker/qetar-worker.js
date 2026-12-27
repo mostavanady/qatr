@@ -70,6 +70,7 @@ async function dispatch(env, job) {
         file_name: job.file_name,
         file_size: job.file_size,
         created_at: job.created_at,
+        pool: job.pool,
       },
     }),
   });
@@ -108,6 +109,7 @@ async function handle(env, message) {
     file_size: media.file_size,
     created_at: nowIso(),
   };
+  job.pool = parseInt(job.id.slice(0, 2), 16) % 4;
   const key = `job:pending:${job.created_at}:${job.id}`;
   await env.QATR_KV.put(key, JSON.stringify(job));
   await send(env, chatId, RECEIVED);
