@@ -32,5 +32,9 @@ jobs:
               "$API/storage/kv/namespaces/$NS/values/$enc" | jq -c --arg key "$name" '. + {key:$key}' >> /tmp/values.jsonl 2>/dev/null || true
           done < /tmp/names.txt
           echo "=== ROWS ==="
-          jq -r '[ (.chat_id // "null")|tostring, (.status // "none"), (.created_at // "-"), (.error // "-"), (.file_name // "-") ] | @tsv' /tmp/values.jsonl
+          while read -r name; do
+            enc=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$name")
+            v=$(curl -s -H "Authorization: Bearer $CF_API_TOKEN" "$API/storage/kv/namespaces/$NS/values/$enc" | tr -d '\n')
+            printf '%s\t%s\n' "$name" "$v"
+          done < /tmp/names.txt
           echo "=== END ROWS ==="
