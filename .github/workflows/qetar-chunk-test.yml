@@ -1,0 +1,100 @@
+name: qetar-chunk-test
+
+on:
+  push:
+    branches: [qetar]
+    paths:
+      - "chunk-test.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          pip install --quiet -r requirements.txt
+      - name: Cache the local Bot API server
+        uses: actions/cache@v4
+        with:
+          path: ~/tba/bin
+          key: telegram-bot-api-v1
+      - name: Local Bot API server
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+        run: |
+          BIN="$HOME/tba/bin/telegram-bot-api"
+          if [ ! -x "$BIN" ]; then exit 1; fi
+          mkdir -p /tmp/tba-data
+          "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
+          for i in $(seq 1 120); do
+            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
+              echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
+              echo "local server up"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Same twenty minutes, three chunk sizes
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FILE_ID: ${{ vars.QETAR_TEST_FILE_ID }}
+        run: |
+          python - <<'PY'
+          import os, time
+          from pathlib import Path
+          from qatr.audio import extract_chunk, probe_duration
+          from qatr.config import Config
+          from qatr.engines import GeminiEngine
+          from qatr.telegram import Telegram
+          from qatr.termsfix import latin_share
+
+          cfg = Config.from_env()
+          tg = Telegram(cfg.bot_token)
+          path, size = tg.get_file(os.environ["FILE_ID"])
+          src = Path("/tmp/source.mp3")
+          tg.download(path, src)
+          total = probe_duration(src)
+          print(f"file: {size/1e6:.1f} MB, {total/60:.1f} min", flush=True)
+
+          START, LENGTH = 600.0, 1200.0          # minutes 10 to 30
+          slice_ = Path("/tmp/slice.mp3")
+          extract_chunk(src, START, LENGTH, slice_)
+
+          engine = GeminiEngine(cfg, cfg.gemini_api_key)
+          for chunk_seconds in (300.0, 600.0, 1200.0):
+              pieces = [Path(f"/tmp/p_{int(chunk_seconds)}_{i}.mp3") for i in range(int(LENGTH // chunk_seconds))]
+              for i, piece in enumerate(pieces):
+                  extract_chunk(slice_, i * chunk_seconds, chunk_seconds, piece)
+              texts = []
+              started = time.time()
+              for piece in pieces:
+                  texts.append(engine.transcribe(piece, chunk_seconds, []))
+              joined = "\n".join(texts)
+              words = len(joined.split())
+              print(f"--- chunk {int(chunk_seconds/60)} min: {len(pieces)} requests, "
+                    f"{words} words, {words/(LENGTH/60):.0f} wpm, "
+                    f"Latin {latin_share(joined):.1f}%, {time.time()-started:.0f}s", flush=True)
+              print("first 200:", joined[:200].replace("\n", " "), flush=True)
+              print("per piece words:", [len(t.split()) for t in texts], flush=True)
+              Path(f"/tmp/out_{int(chunk_seconds)}.txt").write_text(joined, encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chunk-test
+          path: /tmp/out_*.txt
