@@ -105,38 +105,51 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_ROCKET }}
           CHAT_ID: ${{ github.event.client_payload.chat_id }}
         run: |
+          set -u
           BIN="$HOME/tba/bin/telegram-bot-api"
-          if [ ! -x "$BIN" ]; then
-            sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1
+          build() {
+            sudo apt-get install -y -qq cmake g++ make gperf libssl-dev zlib1g-dev git > /dev/null 2>&1 || true
             rm -rf /tmp/tba-src /tmp/tba-build
             git clone --depth 1 --recurse-submodules --shallow-submodules \
-              https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src \
-              || { echo "clone failed - cloud API"; exit 0; }
+              https://github.com/tdlib/telegram-bot-api.git /tmp/tba-src || return 1
             cmake -S /tmp/tba-src -B /tmp/tba-build -DCMAKE_BUILD_TYPE=Release > /tmp/tba-cmake.log 2>&1 \
-              && cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1 \
-              || { echo "build failed - cloud API"; tail -20 /tmp/tba-cmake.log; exit 0; }
+              && cmake --build /tmp/tba-build -j"$(nproc)" >> /tmp/tba-cmake.log 2>&1 || return 1
             mkdir -p "$HOME/tba/bin" && cp /tmp/tba-build/telegram-bot-api "$BIN"
-          fi
-          mkdir -p /tmp/tba-data
-          "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
-          for i in $(seq 1 120); do
-            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; then
-              echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
-              echo "MAX_FILE_MB=2000" >> "$GITHUB_ENV"
-              echo "local Bot API server is up - files up to 2 GB"
-              exit 0
+          }
+          up() { curl -sf --max-time 5 "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" > /dev/null; }
+          for attempt in 1 2 3; do
+            if [ ! -x "$BIN" ] || [ "$attempt" -gt 1 ]; then
+              echo "attempt $attempt: building the server"
+              build || echo "attempt $attempt: the build failed"
             fi
-            sleep 2
+            [ -x "$BIN" ] || continue
+            mkdir -p /tmp/tba-data
+            pkill -f telegram-bot-api || true
+            sleep 1
+            "$BIN" --api-id="$API_ID" --api-hash="$API_HASH" --local --http-port=8081 --dir=/tmp/tba-data --log=/tmp/tba.log &
+            for i in $(seq 1 45); do
+              if up; then
+                {
+                  echo "TELEGRAM_API_BASE=http://127.0.0.1:8081"
+                  echo "MAX_FILE_MB=2000"
+                } >> "$GITHUB_ENV"
+                echo "local Bot API server is up (attempt $attempt) - files up to 2 GB"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "attempt $attempt: no answer after 90s"
+            tail -20 /tmp/tba.log || true
           done
-          echo "local server did not come up after 240s - the cloud API would cap files at 20 MB"
-          tail -40 /tmp/tba.log || true
+          echo "::warning::local Bot API server unavailable - the cloud API caps files at 20 MB"
+          echo "MAX_FILE_MB=20" >> "$GITHUB_ENV"
           if [ -n "${CHAT_ID:-}" ]; then
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -H "content-type: application/json" \
-              -d "{\"chat_id\":\"${CHAT_ID}\",\"text\":\"السيرفر مشغول دلوقتي ومقدرتش أستلم الملف. ابعته تاني بعد دقيقة 🙏\"}" \
+              -d "{\"chat_id\":\"${CHAT_ID}\",\"text\":\"استقبال الملفات الكبيرة واقع دلوقتي، بستلم الملفات الصغيرة بس. لو ملفك كبير ابعته تاني بعد شوية 🙏\"}" \
               > /dev/null || true
           fi
-          exit 1
+          exit 0
 
       - name: One recording from the webhook
         if: github.event_name == 'repository_dispatch'
