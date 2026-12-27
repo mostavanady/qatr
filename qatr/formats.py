@@ -24,6 +24,9 @@ class DocMeta:
     terms: tuple[str, ...] = ()
     words: int = 0
     bot_name: str = ""
+    # {"title": str|None, "sections": [{"title", "children": [...]}], "terms": {}}
+    # from the keyless model call; empty when it failed and the rules took over
+    outline: dict | None = None
 
     @property
     def duration_text(self) -> str:

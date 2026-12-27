@@ -355,11 +355,31 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                      terms_stats.get("terms"), terms_stats.get("latin_before"),
                      terms_stats.get("latin_after"))
 
+        # One keyless model call: Arabic title, Arabic outline, and the English
+        # words the recognizer wrote in Arabic letters. It costs a few seconds
+        # and nothing else; when it fails the rules outline and the lexicon
+        # still produce the same document.
+        outline = None
+        try:
+            from . import llm_fmt
+
+            outline = llm_fmt.format_transcript(text)
+            pairs = [(ar, en) for ar, en in (outline.get("terms") or {}).items()]
+            if pairs:
+                text, applied = termsfix.apply(text, pairs)
+                log.info("model term map: %d pairs, %d applied, Latin %.1f%%",
+                         len(pairs), len(applied), termfix.latin_share(text))
+        except Exception:                # noqa: BLE001 - the local path must still run
+            log.warning("the model call failed, keeping the local outline and terms",
+                        exc_info=True)
+            outline = None
+
         title = Path(job.get("file_name") or "").stem
         if not title or title.lower() in ("voice", "lecture", "audio", "video", "file"):
             title = f"محاضرة {date.today().isoformat()}"
         meta = DocMeta.now(title, duration, mode="verbatim",
-                           model=getattr(engine, "name", cfg.engine), words=words)
+                           model=getattr(engine, "name", cfg.engine), words=words,
+                           outline=outline)
         started = time.time()
         _deliver(work, meta, text, job, tg, cfg=cfg, parts=parts)
         log.info("timing: files %.0fs", time.time() - started)

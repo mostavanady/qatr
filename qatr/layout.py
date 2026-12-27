@@ -125,6 +125,30 @@ def _paragraphs(text: str) -> list[str]:
     return blocks or ([text.strip()] if text.strip() else [])
 
 
+def _meta_outline(meta, duration: float):
+    """(title, sections) from the model answer, with times spread over the lecture.
+
+    The model returns the headings in order but without time ranges, so each
+    section gets an equal share of the lecture and each subtitle an equal share
+    of its section. The text then falls under the heading that covers its time.
+    """
+    outline = getattr(meta, "outline", None) or {}
+    items = [item for item in (outline.get("sections") or []) if item.get("title")]
+    if not items:
+        return None
+    step = duration / max(len(items), 1)
+    sections = []
+    for index, item in enumerate(items):
+        start = index * step
+        children = [str(c).strip() for c in (item.get("children") or []) if str(c).strip()]
+        subs = []
+        if children:
+            child_step = step / max(len(children), 1)
+            subs = [(start + position * child_step, title) for position, title in enumerate(children)]
+        sections.append((start, str(item["title"]).strip(), subs))
+    return (outline.get("title") or None), sections
+
+
 def _by_sub(section: Section) -> list[tuple[str, float, list[tuple[float, str]]]]:
     """The section's text under its subtitles: (title, start, [(time, text)]).
 
@@ -260,7 +284,9 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
                     hits.append((start, term))
 
     main_title = meta.title
-    found = _model_outline(cfg, parts, duration) if cfg is not None else None
+    found = _meta_outline(meta, duration)
+    if found is None and cfg is not None:
+        found = _model_outline(cfg, parts, duration)
     source = "model" if found else "rules"
     if found:
         main_title, outline = found
