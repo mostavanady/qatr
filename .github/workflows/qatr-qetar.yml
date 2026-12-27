@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: qatr-qetar-${{ github.event.client_payload.id || github.run_id }}
+  group: qatr-qetar-pool-${{ github.event.client_payload.pool || 0 }}
   cancel-in-progress: false
 
 permissions:
@@ -49,6 +49,7 @@ jobs:
           API_ID: ${{ secrets.API_ID }}
           API_HASH: ${{ secrets.API_HASH }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+          CHAT_ID: ${{ github.event.client_payload.chat_id }}
         run: |
           BIN="$HOME/tba/bin/telegram-bot-api"
           if [ ! -x "$BIN" ]; then
@@ -75,6 +76,12 @@ jobs:
           done
           echo "local server did not come up after 240s - the cloud API would cap files at 20 MB"
           tail -40 /tmp/tba.log || true
+          if [ -n "${CHAT_ID:-}" ]; then
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -H "content-type: application/json" \
+              -d "{\"chat_id\":\"${CHAT_ID}\",\"text\":\"السيرفر مشغول دلوقتي ومقدرتش أستلم الملف. ابعته تاني بعد دقيقة 🙏\"}" \
+              > /dev/null || true
+          fi
           exit 1
 
       - name: One recording from the webhook
