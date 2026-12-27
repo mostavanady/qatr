@@ -1,0 +1,56 @@
+# Arabic spellings heard in the lectures, per English term.
+# These are exact matches: they run before the phonetic matcher, so the
+# spellings that came up on a real recording never depend on a guess.
+# Format:  english term | spelling; another spelling; ...
+# The definite article is added automatically ("تشيست" also covers "التشيست").
+
+chest | تشيست
+tube | تيوب
+lung | لونج; لونجز
+heart | هارت
+disease | ديزيز; ديسيز; ديسيس
+disease | الديزيز
+diffuse | ديفيوز
+window | ويندو
+ct | سيتي
+ct | سي تي
+mass | ماس
+tumor | تيومر
+cyst | سيست
+pleura | بلورا; بلورا
+consolidation | كونسوليديشن; كونسولديشن; كونسوليشن
+effusion | إيفيوشن; ايفيوشن; فيوشن
+bronchogram | برونكوجرام; برونكوجرام
+bronchial | برونكل; برونكيل
+nodule | نوديول; نوديولة
+nodular | نوديلار
+isometric | سيمتريكل; سميتريكال; سيمتريكان; أسيمتك
+bilateral | بايلاترال; بايلاتر; بايلاتيرال
+lateral | ليلاترال; لاتيرال
+secondary | سكندري; سيكندري; سيكند
+primary | برايمر
+general | جنرال
+central | سنترال
+normal | نورمال; نومول
+vascular | فاسكول
+chronic | كرونيك
+trauma | تروما
+fibrosis | فايبروزس; فايبروسس
+pathology | باثولوجي
+infectious | انفيكسوس
+contusion | كونتيوجن; كونتيشن
+dilatation | دايلاتشن
+complication | كومبليكيشن
+artifact | ارتفكت
+steroid | ستريدي
+replacement | ريبليسنت; ريبلاسمنت
+metastasis | متاسس; ميتاستاسيس; متاستاسيس; والمتاسس; المتاسس
+imaging | إيميدجنج
+exercise | كيزيرز
+bursitis | بروزس
+prostate | برزيست
+apical | إبيكال
+periosteum | بكروستم; بريوستم
+intestine | الانتستن; الإنتستر
+vertebra | فرتبرا
+bronchogram | البرونكوجرام

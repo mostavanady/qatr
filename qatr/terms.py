@@ -20,6 +20,8 @@ DEFAULT_TERMS = Path(__file__).resolve().parent.parent / "data" / "medical_terms
 # Hand-written English terms for the local engine: they carry no Arabic
 # variants, only the term itself (see qatr/lexicon.py for the matching).
 DEFAULT_LEXICON = Path(__file__).resolve().parent.parent / "data" / "lexicon_terms.txt"
+# Exact Arabic spellings heard on real recordings, per English term.
+DEFAULT_VARIANTS = Path(__file__).resolve().parent.parent / "data" / "term_variants.txt"
 
 _AR_DIACRITICS = dict.fromkeys(map(ord, "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0653\u0654\u0655\u0670\u0640"), None)
 _TOKEN = re.compile(r"[^\s]+")
@@ -57,6 +59,30 @@ def _merge_lexicon(entries: list[dict], path: Path) -> list[dict]:
     return entries
 
 
+def _merge_variants(entries: list[dict], path: Path) -> list[dict]:
+    """Attach exact Arabic spellings from a real recording to their term."""
+    by_name = {entry["en"].lower(): entry for entry in entries}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or "|" not in line:
+            continue
+        term, _, spellings = line.partition("|")
+        term = term.strip()
+        entry = by_name.get(term.lower())
+        if entry is None:
+            entry = {"en": term, "ar": [], "gloss": ""}
+            entries.append(entry)
+            by_name[term.lower()] = entry
+        for spelling in spellings.split(";"):
+            spelling = spelling.strip()
+            if not spelling:
+                continue
+            for form in (spelling, f"ال{spelling}"):
+                if form not in entry["ar"]:
+                    entry["ar"].append(form)
+    return entries
+
+
 class Vocabulary:
     def __init__(self, terms: list[dict]):
         self.terms = terms
@@ -91,6 +117,8 @@ class Vocabulary:
                             "gloss": entry.get("gloss", "")})
         if lexicon is not None and Path(lexicon).exists():
             cleaned = _merge_lexicon(cleaned, Path(lexicon))
+        if DEFAULT_VARIANTS.exists():
+            cleaned = _merge_variants(cleaned, DEFAULT_VARIANTS)
         return cls(cleaned)
 
     def prompt(self, max_chars: int = 850) -> str:
