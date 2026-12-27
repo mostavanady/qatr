@@ -11,6 +11,8 @@ const LIMIT_MB = 20; // Telegram cloud API download cap
 
 const HELLO = "أهلاً، أنا قَطْر — ابعت أو حوّل المحاضرة وأنا أرجّعلك النص جاهز للمذاكرة.";
 const RECEIVED = "استلمت التسجيل ✅ بدأت أفرّغه حالًا، وهبعتلك الملفات هنا أول ما يخلص.";
+const SLOTS = 4;            // how many recordings run at the same time
+const MINUTES_PER_JOB = 10; // a one-hour lecture takes about this long
 const NOT_AUDIO = "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت.";
 
 function tooBig(sizeMb, limitMb) {
@@ -112,11 +114,44 @@ async function handle(env, message) {
   job.pool = parseInt(job.id.slice(0, 2), 16) % 4;
   const key = `job:pending:${job.created_at}:${job.id}`;
   await env.QATR_KV.put(key, JSON.stringify(job));
-  await send(env, chatId, RECEIVED);
+
+  let ahead = 0;
+  try {
+    const [pending, running] = await Promise.all([
+      countPrefix(env, "job:pending:"),
+      countPrefix(env, "job:running:"),
+    ]);
+    ahead = Math.max(0, pending + running - 1);
+  } catch (err) {
+    console.log("queue count failed", err && err.message);
+  }
+  const waitMinutes = Math.max(MINUTES_PER_JOB,
+    Math.ceil((ahead + 1) / SLOTS) * MINUTES_PER_JOB);
+  if (ahead >= SLOTS) {
+    await send(env, chatId, waitMessage(waitMinutes));
+  } else {
+    await send(env, chatId, RECEIVED);
+  }
   if (!(await dispatch(env, job))) {
     await env.QATR_KV.delete(key);
     await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت الملف تاني بعد لحظة 🙏");
   }
+}
+
+async function countPrefix(env, prefix) {
+  let total = 0;
+  let cursor = undefined;
+  do {
+    const page = await env.QATR_KV.list({ prefix, limit: 1000, cursor });
+    total += page.keys.length;
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return total;
+}
+
+function waitMessage(minutes) {
+  return `فيه طلبات كتير دلوقتي — دورك هيجي بعد حوالي ${minutes} دقيقة.\n` +
+    "سيبه مفتوح وأنا هبعتلك الملفات أول ما تخلص.";
 }
 
 export default {

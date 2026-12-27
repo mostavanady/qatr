@@ -35,7 +35,9 @@ log = logging.getLogger("qatr.worker")
 MESSAGES = {
     "not_audio": "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت.",
     "unclear": "الصوت مش مفهوم. ابعت التسجيل تاني بصوت أوضح.",
-    "quota": "في ضغط على البوت دلوقتي، استنى شوية وجرّب تاني",
+    "quota": ("في ضغط على طلبات التفريغ دلوقتي — جرّب تاني بعد ٥ دقايق 🙏"),
+    "quota_day": ("خلصت حصة التفريغ بتاعتي النهاردة. هرجع أشتغل تاني الساعة ١٠ الصبح "
+                  "بتوقيت القاهرة — ابعت التسجيل بعد كده وأنا هوصلك النص 🙏"),
     "gap": ("الجزء من الدقيقة {where} في التسجيل مش اتفهم.\n"
             "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
     "download": ("مش عارف أنزّل الملف من تليجرام دلوقتي — ده بيحصل لو الملف كبير "
@@ -302,8 +304,11 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         store.set_status(job["id"], "done", duration=duration)
         return "done"
 
-    except QuotaError:
-        return stop("quota", MESSAGES["quota"])
+    except QuotaError as exc:
+        daily = any(word in str(exc).lower()
+                    for word in ("per day", "perday", "daily", "rpd", "quota exceeded"))
+        return stop(f"quota: {str(exc)[:200]}",
+                    MESSAGES["quota_day"] if daily else MESSAGES["quota"])
     except TelegramError as exc:
         return stop(f"download: {str(exc)[:300]}", MESSAGES["download"])
     except AudioError as exc:
