@@ -51,6 +51,11 @@ class Vocabulary:
                 self.variant_map.setdefault(key, english)
                 self.max_words = max(self.max_words, len(key.split()))
         self.english = [t["en"] for t in terms]
+        # A short Arabic gloss, only where the dictionary carries one: the PDF
+        # shows it the first time a term appears, and never invents one.
+        self.glosses: dict[str, str] = {
+            t["en"]: t["gloss"].strip() for t in terms if t.get("gloss")
+        }
 
     @classmethod
     def load(cls, path: Path | str = DEFAULT_TERMS) -> "Vocabulary":
@@ -60,7 +65,9 @@ class Vocabulary:
         for entry in entries:
             if not entry.get("en"):
                 continue
-            cleaned.append({"en": entry["en"], "ar": [v for v in entry.get("ar", []) if v.strip()]})
+            cleaned.append({"en": entry["en"],
+                            "ar": [v for v in entry.get("ar", []) if v.strip()],
+                            "gloss": entry.get("gloss", "")})
         return cls(cleaned)
 
     def prompt(self, max_chars: int = 850) -> str:

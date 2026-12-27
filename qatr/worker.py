@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .audio import (AudioError, detect_silences, extract_chunk, has_audio, is_quiet,
                     plan_chunks, probe_duration)
-from .config import BOT_API_DOWNLOAD_LIMIT_MB, Config
+from .config import BOT_API_DOWNLOAD_LIMIT_MB, NAME_AR, Config
 from .engines import QuotaError
 from .formats import DocMeta, _clock, write_pdf, write_txt
 from .stitch import dedupe_join
@@ -265,9 +265,15 @@ def _where(gaps: list[tuple[float, float]]) -> str:
     return " و ".join(parts)
 
 
-def _deliver(work: Path, meta: DocMeta, text: str, job: dict, tg: Telegram) -> None:
-    """Write the PDF and the TXT, then send both named after the lecture."""
-    pdf = write_pdf(work / "lecture.pdf", meta, [(None, text)])
+def _deliver(work: Path, meta: DocMeta, text: str, job: dict, tg: Telegram,
+             cfg: Config | None = None, parts: list | None = None) -> None:
+    """Write the designed PDF and the TXT, then send both named after the lecture."""
+    from .layout import build_pdf
+
+    meta.bot_name = NAME_AR
+    timed = list(parts or []) or [(0.0, meta.duration_s, text)]
+    vocab = Vocabulary.load(cfg.terms_file) if cfg is not None else None
+    pdf = build_pdf(work / "lecture.pdf", meta, timed, cfg=cfg, vocab=vocab)
     txt = write_txt(work / "lecture.txt", meta, text)
     tg.send_document(job["chat_id"], pdf, filename=f"{meta.title}.pdf", caption="PDF")
     tg.send_document(job["chat_id"], txt, filename=f"{meta.title}.txt", caption="TXT")
@@ -333,9 +339,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             log.info("term pass: rules, %d terms restored", len(hits))
         else:
             text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
-        log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
-                 terms_stats.get("terms"), terms_stats.get("latin_before"),
-                 terms_stats.get("latin_after"))
+            log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
+                     terms_stats.get("terms"), terms_stats.get("latin_before"),
+                     terms_stats.get("latin_after"))
 
         title = Path(job.get("file_name") or "").stem
         if not title or title.lower() in ("voice", "lecture", "audio", "video", "file"):
@@ -343,7 +349,7 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         meta = DocMeta.now(title, duration, mode="verbatim",
                            model=getattr(engine, "name", cfg.engine), words=words)
         started = time.time()
-        _deliver(work, meta, text, job, tg)
+        _deliver(work, meta, text, job, tg, cfg=cfg, parts=parts)
         log.info("timing: files %.0fs", time.time() - started)
         store.set_status(job["id"], "done", duration=duration)
         return "done"

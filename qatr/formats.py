@@ -23,6 +23,7 @@ class DocMeta:
     model: str = ""
     terms: tuple[str, ...] = ()
     words: int = 0
+    bot_name: str = ""
 
     @property
     def duration_text(self) -> str:
