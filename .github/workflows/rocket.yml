@@ -137,6 +137,15 @@ jobs:
           fi
           exit 1
 
+      - name: Keep the files (debugging)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rocket-output
+          path: /tmp/qatr/**
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: One recording from the webhook
         if: github.event_name == 'repository_dispatch'
         env:
@@ -145,6 +154,7 @@ jobs:
           CF_API_TOKEN: ${{ secrets.ROCKET_CF_API_TOKEN }}
           KV_NAMESPACE_ID: ${{ vars.ROCKET_KV_ID }}
           ENGINE: tinyasr
+          KEEP_AUDIO: "1"
           BOT_NAME_EN: Rocket
           BOT_NAME_AR: صاروخ
           JOB_PAYLOAD: ${{ toJson(github.event.client_payload) }}
