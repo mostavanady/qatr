@@ -6,12 +6,14 @@ Endpoint: https://text.pollinations.ai/openai  (OpenAI-compatible, anonymous tie
 Free tier: 1 reply / 45 s / network -> space calls, retry on 402/429.
 Everything degrades to {} on failure; the caller must fall back to local heuristics.
 """
-import json, re, sys, time, urllib.request, urllib.error
+import json, logging, re, sys, time, urllib.request, urllib.error
+
+log = logging.getLogger("qatr.llm_fmt")
 
 ENDPOINT = "https://text.pollinations.ai/openai"
 RATE_WAIT = 48
-MAX_TRIES = 3
-CHUNK = 6000
+MAX_TRIES = 4
+CHUNK = 18000
 
 SYS = "You reply only with JSON."
 
@@ -42,15 +44,30 @@ def _post(prompt, timeout=90):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 d = json.loads(r.read().decode("utf-8", "replace"))
             t = d["choices"][0]["message"]["content"]
+            raw = t
             t = re.sub(r"^```(?:json)?|```$", "", t.strip(), flags=re.M).strip()
             i, j = t.find("{"), t.rfind("}")
-            return json.loads(t[i:j + 1])
+            if i < 0 or j <= i:
+                log.warning("model answer had no JSON: %r", raw[:300])
+                return None
+            try:
+                return json.loads(t[i:j + 1])
+            except Exception as exc:     # noqa: BLE001 - a truncated answer is retried
+                log.warning("model answer did not parse (%s): %r", exc, raw[:300])
+                return None
         except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:300]
+            except Exception:            # noqa: BLE001 - the code is the useful part
+                pass
+            log.warning("model HTTP %s headers=%s body=%s", e.code, dict(e.headers or {}), detail)
             if e.code in (402, 429):
                 time.sleep(RATE_WAIT)
                 continue
             time.sleep(4)
-        except Exception:
+        except Exception as exc:         # noqa: BLE001 - a bad answer is not fatal
+            log.warning("model call failed: %s: %s", type(exc).__name__, str(exc)[:200])
             time.sleep(4)
     return None
 
