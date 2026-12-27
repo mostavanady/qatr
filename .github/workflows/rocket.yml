@@ -17,6 +17,7 @@ concurrency:
 
 permissions:
   contents: write
+  models: read        # GitHub Models: the free inference the term and outline passes use
 
 jobs:
   run:
@@ -145,7 +146,7 @@ jobs:
           CF_API_TOKEN: ${{ secrets.ROCKET_CF_API_TOKEN }}
           KV_NAMESPACE_ID: ${{ vars.ROCKET_KV_ID }}
           ENGINE: tinyasr
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEEP_AUDIO: "1"
           BOT_NAME_EN: Rocket
           BOT_NAME_AR: صاروخ
