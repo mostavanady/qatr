@@ -160,7 +160,7 @@ jobs:
           KV_NAMESPACE_ID: ${{ vars.ROCKET_KV_ID }}
           ENGINE: tinyasr
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.ROCKET_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
           ROCKET_LLM_URL: https://rocket-llm.mostafanady532.workers.dev/llm
           ROCKET_LLM_SECRET: IptSLcswc3WWPIC6PVYaM5Jol33qbvGX
           KEEP_AUDIO: "1"
