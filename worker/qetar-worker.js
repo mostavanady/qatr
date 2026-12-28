@@ -138,6 +138,72 @@ async function handle(env, message) {
   }
 }
 
+const SCORES = [2, 4, 6, 8, 10];
+
+function ratingKeyboard() {
+  const row = (prefix) => SCORES.map((n) => ({ text: String(n), callback_data: `${prefix}:${n}` }));
+  return {
+    inline_keyboard: [row("rt:s"), row("rt:q")],
+  };
+}
+
+function ratingText(custom) {
+  return custom ||
+    "تقييم سريع لقطار من فضلك:\n" +
+    "اضغط رقم من ٢ إلى ١٠ في كل سطر — ١٠ يعني ممتاز.";
+}
+
+async function sendRating(env, chatId, text) {
+  await fetch(`${API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      reply_markup: ratingKeyboard(),
+      disable_web_page_preview: true,
+    }),
+  });
+}
+
+async function recordRating(env, chatId, dimension, score) {
+  const key = `rating:${chatId}`;
+  const existing = await env.QATR_KV.get(key, "json");
+  const next = Object.assign({ chat_id: chatId, speed: null, quality: null }, existing || {});
+  next[dimension] = score;
+  next.updated_at = nowIso();
+  await env.QATR_KV.put(key, JSON.stringify(next));
+  return next;
+}
+
+async function listRatings(env) {
+  const out = [];
+  let cursor = undefined;
+  do {
+    const page = await env.QATR_KV.list({ prefix: "rating:", limit: 1000, cursor });
+    for (const key of page.keys) {
+      const value = await env.QATR_KV.get(key.name, "json");
+      if (value) out.push(value);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
+async function knownChats(env) {
+  const chats = new Set();
+  let cursor = undefined;
+  do {
+    const page = await env.QATR_KV.list({ prefix: "job:", limit: 1000, cursor });
+    for (const key of page.keys) {
+      const job = await env.QATR_KV.get(key.name, "json");
+      if (job && job.chat_id) chats.add(job.chat_id);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return [...chats];
+}
+
 async function countPrefix(env, prefix) {
   let total = 0;
   let cursor = undefined;
@@ -162,6 +228,41 @@ export default {
         headers: { "content-type": "application/json" },
       });
     }
+    if (url.pathname.startsWith("/admin/")) {
+      const given = request.headers.get("x-admin-key") || "";
+      if (!env.ADMIN_KEY || given !== env.ADMIN_KEY) {
+        return new Response("forbidden", { status: 403 });
+      }
+      if (url.pathname === "/admin/ratings") {
+        const rows = await listRatings(env);
+        return new Response(JSON.stringify({ count: rows.length, ratings: rows }, null, 2), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/admin/chats") {
+        const chats = await knownChats(env);
+        return new Response(JSON.stringify({ count: chats.length, chats }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/admin/rate" && request.method === "POST") {
+        let body = {};
+        try { body = await request.json(); } catch { body = {}; }
+        const targets = Array.isArray(body.chats) && body.chats.length ? body.chats : await knownChats(env);
+        const text = ratingText(body.text);
+        const sent = [];
+        for (const chatId of targets) {
+          await sendRating(env, chatId, text);
+          sent.push(chatId);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        return new Response(JSON.stringify({ sent: sent.length, chats: sent }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }
+
     // The webhook lives on an unguessable path as well as behind Telegram's secret header.
     if (!env.WEBHOOK_PATH || url.pathname !== `/h/${env.WEBHOOK_PATH}`) {
       return new Response("not found", { status: 404 });
@@ -178,6 +279,24 @@ export default {
     } catch {
       return new Response("ok");
     }
+    if (update.callback_query) {
+      ctx.waitUntil((async () => {
+        const query = update.callback_query;
+        const data = query.data || "";
+        const match = /^rt:([sq]):(\d+)$/.exec(data);
+        if (match && query.message) {
+          const dimension = match[1] === "s" ? "speed" : "quality";
+          await recordRating(env, query.message.chat.id, dimension, Number(match[2]));
+          await fetch(`${API}/bot${env.TELEGRAM_BOT_TOKEN}/answerCallbackQuery`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ callback_query_id: query.id, text: "اتسجلت، شكرًا 🙏" }),
+          });
+        }
+      })().catch((err) => console.log("callback failed", err && err.message)));
+      return new Response("ok");
+    }
+
     const message = update.message || update.edited_message;
     if (message) {
       ctx.waitUntil(handle(env, message).catch((err) => console.log("handle failed", err && err.message)));

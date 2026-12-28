@@ -23,6 +23,7 @@ jobs:
           DISPATCH_PAT: ${{ secrets.QATR_DISPATCH_PAT }}
           WEBHOOK_PATH: ${{ secrets.QETAR_WEBHOOK_PATH }}
           WEBHOOK_SECRET: ${{ secrets.QETAR_WEBHOOK_SECRET }}
+          ADMIN_KEY: ${{ secrets.QETAR_ADMIN_KEY }}
         run: |
           set -euo pipefail
           API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID"
@@ -38,7 +39,7 @@ jobs:
 
           echo "--- metadata ---"
           jq -n --arg token "$BOT_TOKEN" --arg path "$WEBHOOK_PATH" --arg secret "$WEBHOOK_SECRET" \
-                --arg pat "$DISPATCH_PAT" --arg ns "$NS" '{
+                --arg pat "$DISPATCH_PAT" --arg ns "$NS" --arg admin "$ADMIN_KEY" '{
             main_module: "qetar-worker.js",
             compatibility_date: "2026-01-01",
             bindings: [
@@ -49,6 +50,7 @@ jobs:
               {type:"secret_text", name:"WEBHOOK_PATH", text:$path},
               {type:"secret_text", name:"WEBHOOK_SECRET", text:$secret},
               {type:"secret_text", name:"GITHUB_TOKEN", text:$pat},
+              {type:"secret_text", name:"ADMIN_KEY", text:$admin},
               {type:"kv_namespace", name:"QATR_KV", namespace_id:$ns}
             ]
           }' > /tmp/meta.json
