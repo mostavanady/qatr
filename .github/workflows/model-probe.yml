@@ -1,7 +1,8 @@
 name: model-probe
 
 # One tiny request per candidate model, so we can read the real free-tier
-# response for each: works, or the exact daily limit Gemini reports.
+# response for each: works, or the exact limit Gemini reports. Also lists every
+# model this key can actually call, which is what the term-pass fallback needs.
 
 on:
   workflow_dispatch:
@@ -11,19 +12,43 @@ permissions: {}
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Which models can this key call at all
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -uo pipefail
+          curl -s "https://generativelanguage.googleapis.com/v1beta/models?key=${GEMINI_API_KEY}&pageSize=200" -o /tmp/models.json -w 'http %{http_code}\n'
+          echo "--- names that support generateContent ---"
+          jq -r '(.models // []) | map(select((.supportedGenerationMethods // []) | index("generateContent"))) | .[] | "\(.name | sub("models/"; ""))"' /tmp/models.json | sort
+          echo "--- errors, if any ---"
+          jq -r '.error // empty | .status + ": " + .message' /tmp/models.json
+
       - name: Ask every candidate model one short question
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -uo pipefail
-          for MODEL in gemini-3.8-flash gemini-3.5-flash-lite gemini-3.1-flash-lite gemini-2.5-flash gemini-2.5-flash-lite gemini-2.0-flash; do
+          for MODEL in gemini-3.8-flash gemini-3.5-flash-lite gemini-3.1-flash-lite gemini-3-flash gemini-3-flash-lite gemini-2.5-flash gemini-2.5-flash-lite gemini-2.0-flash gemini-2.0-flash-lite; do
             echo "=== $MODEL"
             curl -s -X POST \
               "https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
               -H 'content-type: application/json' \
               -d '{"contents":[{"parts":[{"text":"Reply with the single word: ok"}]}],"generationConfig":{"maxOutputTokens":16}}' \
               -o /tmp/out.json -w 'http %{http_code}\n'
-            jq -r 'if .error then (.error.status + ": " + (.error.message | .[0:400])) else ("ok: " + ((.candidates[0].content.parts[0].text // "") | .[0:40])) end' /tmp/out.json
+            jq -r 'if .error then (.error.status + ": " + (.error.message | .[0:300])) else ("ok: " + ((.candidates[0].content.parts[0].text // "") | .[0:40])) end' /tmp/out.json
           done
+
+      - name: The real term pass, on a two-line sample
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -uo pipefail
+          python -m pip install --quiet google-genai
+          python tests/term_selftest.py
