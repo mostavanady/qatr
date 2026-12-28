@@ -213,6 +213,9 @@ def apply(text: str, pairs: list[tuple[str, str]],
     log.info("term map: %d applied, refused %d common, %d short, %d not a medical word, "
              "%d not in the text", len(applied), refused.get("common", 0),
              refused.get("short", 0), refused.get("notmedical", 0), refused.get("absent", 0))
+    if applied:
+        sample = ", ".join(f"{ar}->{en}" for ar, en in applied[:25])
+        log.info("term map sample: %s", sample)
     return " ".join(token for token in tokens if token), applied
 
 
