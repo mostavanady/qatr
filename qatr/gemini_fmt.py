@@ -268,6 +268,31 @@ def _terms(text: str, asker: _Asker) -> list[tuple[str, str]]:
     return pairs
 
 
+def _bare(token: str) -> str:
+    token = token.strip("\u064B-\u0652\u0670\u06D6-\u06ED\u060c.,:;()")
+    for prefix in ("و", "ف", "ب", "ل", "ك"):
+        if token.startswith(prefix) and len(token) > len(prefix) + 2:
+            token = token[len(prefix):]
+            break
+    if token.startswith("ال") and len(token) > 4:
+        token = token[2:]
+    return token
+
+
+def _carries_arabic_words(arabic: str, common: set[str]) -> bool:
+    """A term that has an ordinary Arabic word inside it (برضه, ممكن, فوق) would eat
+    that word when it is replaced, so it is refused."""
+    if not common:
+        return False
+    for token in re.split(r"\s+", arabic.strip()):
+        bare = _bare(token)
+        if len(bare) < 2:
+            continue
+        if bare in common or token in common:
+            return True
+    return False
+
+
 def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list[str]]:
     """Replace the Arabic spelling of an English term with its Latin one.
 
@@ -285,6 +310,8 @@ def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list
             continue
         if re.search(r"[A-Za-z]", arabic):
             continue                     # the model echoed a word that was Latin already
+        if _carries_arabic_words(arabic, common):
+            continue                     # a phrase that hides a normal Arabic word inside it
         if latin.lower() in _BAD_LATIN:
             continue
         if len(latin) > 40 or len(arabic) < 4 or len(latin) < 3:
