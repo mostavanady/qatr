@@ -105,25 +105,37 @@ def format_transcript(text: str, cfg) -> dict:
         log.exception("no Gemini client")
         return {"title": None, "blocks": [], "status": "failed"}
 
-    models = [getattr(cfg, "repair_model", "") or "gemini-2.5-flash"]
+    models: list[str] = []
+    for name in (getattr(cfg, "repair_model", ""), "gemini-3.5-flash", "gemini-3.5-flash-lite"):
+        if name and name not in models:
+            models.append(name)
     title: str | None = None
     blocks: list[dict] = []
+    model_at = 0                 # a model that answers is kept for the rest of the lecture
+    last_was_quota = False
     for chunk in _chunks(text):
         data = None
-        for attempt in range(RETRIES):
+        attempt = 0
+        while attempt < RETRIES:
             try:
-                raw = _ask(client, models[0], PROMPT + chunk)
+                raw = _ask(client, models[model_at], PROMPT + chunk)
                 data = _parse(raw)
                 if data:
                     break
-            except Exception as exc:     # noqa: BLE001 - a busy model is not a lost lecture
+            except Exception as exc:     # noqa: BLE001 - a busy or missing model is not a lost lecture
                 message = str(exc)
-                log.warning("gemini failed on a chunk (%s)", message[:160])
-                if "429" in message or "RESOURCE_EXHAUSTED" in message:
-                    return {"title": title, "blocks": blocks, "status": "quota"}
+                log.warning("gemini failed on a chunk with %s (%s)", models[model_at], message[:160])
+                last_was_quota = "429" in message or "RESOURCE_EXHAUSTED" in message
+                missing = ("404" in message or "NOT_FOUND" in message or last_was_quota)
+                if missing and model_at + 1 < len(models):
+                    model_at += 1
+                    log.warning("gemini: %s refused, moving to %s", models[model_at - 1], models[model_at])
+                    continue
                 time.sleep(3 * (attempt + 1))
+            attempt += 1
         if not data:
-            return {"title": title, "blocks": blocks, "status": "failed"}
+            return {"title": title, "blocks": blocks,
+                    "status": "quota" if last_was_quota else "failed"}
         if not title and isinstance(data.get("title"), str):
             title = data["title"].strip()
         kept = [b for b in (data.get("blocks") or []) if isinstance(b, dict) and b.get("text")]
