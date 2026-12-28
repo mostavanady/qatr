@@ -47,11 +47,15 @@ Return JSON only, no prose:
 {"terms": [{"ar": "<the word exactly as it appears in the text>", "en": "<the English word in Latin letters>"}]}
 
 Rules:
-1. Only words that are really English medical terms written in Arabic letters.
+1. Collect EVERY word and phrase that is English written in Arabic letters: medical
+   terms, abbreviations (ECG, CT, MRI, TB, X-ray, CT scan), disease names, drug
+   names, anatomy, and any English word, even when it repeats.
 2. "ar" must be copied letter for letter from the text, so it can be found again.
 3. "en" is Latin letters only, the correct English spelling (disease, rotator cuff,
    impingement, chest, CT). Never a translation of an Arabic word.
-4. Skip anything you are not sure of. An empty list is a fine answer.
+4. Expect 50 to 150 terms for a part of this size. If you find fewer than 20, read
+   the text again before you answer.
+5. Skip only what you are really unsure of.
 
 TEXT:
 """
@@ -98,6 +102,21 @@ def _chunks(text: str) -> list[str]:
         if not piece.strip():
             continue
         if len(current) + len(piece) > CHUNK and current:
+            out.append(current)
+            current = ""
+        current += piece
+    if current.strip():
+        out.append(current)
+    return out or [text]
+
+
+def _pieces(text: str, size: int) -> list[str]:
+    pieces = re.split(r"(?=\[\d{1,2}:\d{2}\])", text)
+    out, current = [], ""
+    for piece in pieces:
+        if not piece.strip():
+            continue
+        if len(current) + len(piece) > size and current:
             out.append(current)
             current = ""
         current += piece
@@ -186,22 +205,36 @@ def _pattern(arabic: str) -> str:
     return "".join(out)
 
 
+def _collect(raw: str, pairs: list[tuple[str, str]], seen: set[str]) -> int:
+    data = _parse(raw)
+    if not data:
+        return 0
+    added = 0
+    for item in data.get("terms") or []:
+        if not isinstance(item, dict):
+            continue
+        arabic = str(item.get("ar") or "").strip()
+        latin = str(item.get("en") or "").strip()
+        if not arabic or not latin or arabic in seen:
+            continue
+        seen.add(arabic)
+        pairs.append((arabic, latin))
+        added += 1
+    return added
+
+
 def _terms(text: str, asker: _Asker) -> list[tuple[str, str]]:
+    """Ask per part; a part that comes back thin is asked again in smaller pieces."""
     pairs: list[tuple[str, str]] = []
     seen: set[str] = set()
     for chunk in _chunks(text):
-        data = _parse(asker.ask(TERM_PROMPT + chunk))
-        if not data:
+        found = _collect(asker.ask(TERM_PROMPT + chunk), pairs, seen)
+        if found >= 15:
             continue
-        for item in data.get("terms") or []:
-            if not isinstance(item, dict):
-                continue
-            arabic = str(item.get("ar") or "").strip()
-            latin = str(item.get("en") or "").strip()
-            if not arabic or not latin or arabic in seen:
-                continue
-            seen.add(arabic)
-            pairs.append((arabic, latin))
+        log.info("terms: %d from a part of %d chars - asking again in smaller pieces",
+                 found, len(chunk))
+        for piece in _pieces(chunk, 3000):
+            _collect(asker.ask(TERM_PROMPT + piece), pairs, seen)
     return pairs
 
 
