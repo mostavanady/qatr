@@ -16,7 +16,8 @@ from pathlib import Path
 
 log = logging.getLogger("qatr.gemini_fmt")
 
-CHUNK = 6000                  # characters per call: small enough that an answer is never cut
+CHUNK = 6000                  # headings
+REWRITE_CHUNK = 3000          # a smaller part keeps the model's spelling rule honest                  # characters per call: small enough that an answer is never cut
 RETRIES = 3
 MODELS = ("gemini-3.5-flash", "gemini-3.5-flash-lite")
 
@@ -108,13 +109,13 @@ def _clock(seconds: float | None) -> str:
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
-def _chunks(text: str) -> list[str]:
+def _chunks(text: str, size: int = CHUNK) -> list[str]:
     pieces = re.split(r"(?=\[\d{1,2}:\d{2}\])", text)
     out, current = [], ""
     for piece in pieces:
         if not piece.strip():
             continue
-        if len(current) + len(piece) > CHUNK and current:
+        if len(current) + len(piece) > size and current:
             out.append(current)
             current = ""
         current += piece
@@ -324,7 +325,7 @@ def _rewrite(text: str, asker: _Asker) -> tuple[str, int, int]:
     """
     out: list[str] = []
     done = kept = 0
-    for chunk in _chunks(text):
+    for chunk in _chunks(text, REWRITE_CHUNK):
         answer = _clean(asker.ask(REWRITE_PROMPT + chunk))
         if not answer:
             out.append(chunk)
