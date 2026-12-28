@@ -1,13 +1,10 @@
-"""Format a finished transcript with Gemini: title, headings and the text.
+"""Format a finished transcript with Gemini: headings and a term map only.
 
-One job, one rule: the words of the lecture are never rewritten. The model gets
-the transcript with its [mm:ss] marks and returns the same text split under
-Arabic headings, with only one change allowed - an English word the recognizer
-wrote in Arabic letters comes back in Latin letters.
-
-The answer is checked before it is used: if the Arabic letters of a chunk come
-back shorter than they went in, the model changed the lecture, and that chunk
-keeps its original text and only its headings are taken.
+The model never writes the lecture. It gets the transcript and returns two small
+things: the Arabic headings with the time each one starts, and a map of the
+English words the recognizer wrote in Arabic letters to their Latin spelling.
+The text that ships is the text TinyASR produced, with the term map applied by
+literal replacement - so no word can be lost, dropped or reworded.
 """
 from __future__ import annotations
 
@@ -15,33 +12,52 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 
 log = logging.getLogger("qatr.gemini_fmt")
 
-CHUNK = 9000                  # characters per call: keeps the answer well inside the output limit
+CHUNK = 6000                  # characters per call: small enough that an answer is never cut
 RETRIES = 3
+MODELS = ("gemini-3.5-flash", "gemini-3.5-flash-lite")
 
-PROMPT = """You format the transcript of an Egyptian medical lecture for a study document.
+HEAD_PROMPT = """You organise the transcript of an Egyptian medical lecture for a study document.
 
-You get the transcript in parts, every paragraph starting with its time [mm:ss].
 Return JSON only, no prose:
-
 {"title": "<a short specific ARABIC title for the whole lecture>",
- "blocks": [{"type": "h1", "text": "<ARABIC section heading>", "start": "mm:ss"},
-            {"type": "h2", "text": "<ARABIC subheading>", "start": "mm:ss"},
-            {"type": "p",  "text": "<the transcript text of this part>", "start": "mm:ss"}]}
+ "headings": [{"type": "h1", "text": "<ARABIC section heading>", "start": "mm:ss"},
+              {"type": "h2", "text": "<ARABIC subheading>", "start": "mm:ss"}]}
 
-Rules, in order of importance:
-1. NEVER change, drop, reorder or add an Arabic word. The p blocks together must carry the lecture
-   word for word. The only change you may make is turning an English word that was written in Arabic
-   letters into Latin letters (ديزيز -> disease, روتاتور كاف -> rotator cuff, امبينجمينت -> impingement).
-2. Every h1 starts a section, every h2 a subsection inside it. Headings are Arabic, specific and
-   medical ("تصنيف الكسور", "اختبارات وظائف الكبد"), never generic ("افتتاح المحاضرة", "المواد الدراسية").
-3. Give each heading the start time of the part where it really begins, copied from the text.
-4. 3 to 12 h1 sections over the whole lecture. Never a heading with no text under it.
+Rules:
+1. Never return the transcript text. Headings and the title only.
+2. Every h1 starts a section, every h2 a subsection inside it. Headings are Arabic,
+   specific and medical ("تصنيف الكسور", "اختبارات وظائف الكبد"), never generic
+   ("افتتاح المحاضرة", "المواد الدراسية").
+3. Give each heading the time of the paragraph where it really begins, copied from
+   the [mm:ss] mark in front of that paragraph.
+4. For a part of the lecture, 1 to 4 h1 sections are enough. Never a heading with
+   nothing under it.
 
 TEXT:
 """
+
+TERM_PROMPT = """You read a transcript of an Egyptian medical lecture in which the
+recognizer wrote English medical words in Arabic letters (ديزيز, روتاتور كاف, امبينجمينت).
+
+Return JSON only, no prose:
+{"terms": [{"ar": "<the word exactly as it appears in the text>", "en": "<the English word in Latin letters>"}]}
+
+Rules:
+1. Only words that are really English medical terms written in Arabic letters.
+2. "ar" must be copied letter for letter from the text, so it can be found again.
+3. "en" is Latin letters only, the correct English spelling (disease, rotator cuff,
+   impingement, chest, CT). Never a translation of an Arabic word.
+4. Skip anything you are not sure of. An empty list is a fine answer.
+
+TEXT:
+"""
+
+_VARIANTS = {"ا": "[اأإآ]", "ي": "[يى]", "ى": "[يى]", "ه": "[هة]", "ة": "[هة]", "و": "[وؤ]"}
+_DIACRITICS = "[\u064B-\u0652\u0670\u06D6-\u06ED]*"
 
 
 def _arabic_letters(text: str) -> int:
@@ -68,6 +84,13 @@ def _stamp(value) -> float | None:
         int(first) * 3600 + int(second) * 60 + int(third))
 
 
+def _clock(seconds: float | None) -> str:
+    if seconds is None:
+        return "00:00"
+    seconds = int(seconds)
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
 def _chunks(text: str) -> list[str]:
     pieces = re.split(r"(?=\[\d{1,2}:\d{2}\])", text)
     out, current = [], ""
@@ -90,70 +113,183 @@ def _client(cfg):
                         http_options={"api_version": "v1beta"})
 
 
-def _ask(client, model: str, prompt: str) -> str:
-    response = client.models.generate_content(model=model, contents=[prompt])
-    return getattr(response, "text", "") or ""
+class _Asker:
+    """One model that answers is kept for the rest of the lecture."""
 
+    def __init__(self, client, cfg):
+        names = [m for m in [getattr(cfg, "repair_model", "")] if m] + list(MODELS)
+        self.client = client
+        self.models = list(dict.fromkeys(names))
+        self.at = 0
+        self.quota = False
 
-def format_transcript(text: str, cfg) -> dict:
-    """-> {"title": str|None, "blocks": [...], "status": "ok"|"no-key"|"failed"}"""
-    if not (getattr(cfg, "gemini_api_key", "") or ""):
-        return {"title": None, "blocks": [], "status": "no-key"}
-    try:
-        client = _client(cfg)
-    except Exception:                    # noqa: BLE001 - no client, no formatting
-        log.exception("no Gemini client")
-        return {"title": None, "blocks": [], "status": "failed"}
-
-    models: list[str] = []
-    for name in (getattr(cfg, "repair_model", ""), "gemini-3.5-flash", "gemini-3.5-flash-lite"):
-        if name and name not in models:
-            models.append(name)
-    title: str | None = None
-    blocks: list[dict] = []
-    model_at = 0                 # a model that answers is kept for the rest of the lecture
-    last_was_quota = False
-    for chunk in _chunks(text):
-        data = None
+    def ask(self, prompt: str) -> str:
         attempt = 0
         while attempt < RETRIES:
             try:
-                raw = _ask(client, models[model_at], PROMPT + chunk)
-                data = _parse(raw)
-                if data:
-                    break
-            except Exception as exc:     # noqa: BLE001 - a busy or missing model is not a lost lecture
+                response = self.client.models.generate_content(
+                    model=self.models[self.at], contents=[prompt])
+                return getattr(response, "text", "") or ""
+            except Exception as exc:     # noqa: BLE001 - a busy model is not a lost lecture
                 message = str(exc)
-                log.warning("gemini failed on a chunk with %s (%s)", models[model_at], message[:160])
-                last_was_quota = "429" in message or "RESOURCE_EXHAUSTED" in message
-                missing = ("404" in message or "NOT_FOUND" in message or last_was_quota)
-                if missing and model_at + 1 < len(models):
-                    model_at += 1
-                    log.warning("gemini: %s refused, moving to %s", models[model_at - 1], models[model_at])
+                log.warning("gemini %s failed (%s)", self.models[self.at], message[:140])
+                self.quota = "429" in message or "RESOURCE_EXHAUSTED" in message
+                gone = self.quota or "404" in message or "NOT_FOUND" in message
+                if gone and self.at + 1 < len(self.models):
+                    self.at += 1
+                    log.warning("gemini: moving to %s", self.models[self.at])
                     continue
                 time.sleep(3 * (attempt + 1))
             attempt += 1
+        return ""
+
+
+def _headings(text: str, asker: _Asker) -> tuple[str | None, list[dict]]:
+    title: str | None = None
+    found: list[dict] = []
+    for chunk in _chunks(text):
+        data = _parse(asker.ask(HEAD_PROMPT + chunk))
         if not data:
-            return {"title": title, "blocks": blocks,
-                    "status": "quota" if last_was_quota else "failed"}
+            continue
         if not title and isinstance(data.get("title"), str):
             title = data["title"].strip()
-        kept = [b for b in (data.get("blocks") or []) if isinstance(b, dict) and b.get("text")]
-        text_in = "".join(str(b.get("text", "")) for b in kept if b.get("type") == "p")
-        # the guard: the Arabic of the answer has to be the Arabic of the input
-        if kept and _arabic_letters(text_in) < 0.97 * _arabic_letters(chunk):
-            log.warning("gemini changed the lecture in a chunk (%d vs %d Arabic letters) - "
-                        "keeping the original text and only the headings",
-                        _arabic_letters(text_in), _arabic_letters(chunk))
-            stamp = re.search(r"\[(\d{1,2}:\d{2})\]", chunk)
-            kept = [b for b in kept if b.get("type") in ("h1", "h2")]
-            kept.append({"type": "p", "text": chunk.strip(),
-                         "start": stamp.group(1) if stamp else None})
-        for block in kept:
-            kind = str(block.get("type") or "p").lower()
-            blocks.append({"type": kind if kind in ("h1", "h2", "p") else "p",
-                           "text": str(block.get("text")).strip(),
-                           "start": _stamp(block.get("start"))})
-    if not blocks:
-        return {"title": title, "blocks": [], "status": "failed"}
-    return {"title": title, "blocks": blocks, "status": "ok"}
+        for item in data.get("headings") or []:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("type") or "h1").lower()
+            body = str(item.get("text") or "").strip()
+            if kind not in ("h1", "h2") or not body:
+                continue
+            found.append({"type": kind, "text": body, "start": _stamp(item.get("start"))})
+    found.sort(key=lambda h: (h["start"] if h["start"] is not None else 0.0))
+    return title, found
+
+
+def _common_words() -> set[str]:
+    path = Path(__file__).resolve().parent.parent / "data" / "arabic_common.txt"
+    words: set[str] = set()
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            word = line.strip()
+            if word:
+                words.add(word)
+    except OSError:
+        log.warning("no arabic_common.txt: the common-word guard is off")
+    return words
+
+
+def _pattern(arabic: str) -> str:
+    out = []
+    for char in arabic:
+        out.append(_VARIANTS.get(char, re.escape(char)))
+        out.append(_DIACRITICS)
+    return "".join(out)
+
+
+def _terms(text: str, asker: _Asker) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for chunk in _chunks(text):
+        data = _parse(asker.ask(TERM_PROMPT + chunk))
+        if not data:
+            continue
+        for item in data.get("terms") or []:
+            if not isinstance(item, dict):
+                continue
+            arabic = str(item.get("ar") or "").strip()
+            latin = str(item.get("en") or "").strip()
+            if not arabic or not latin or arabic in seen:
+                continue
+            seen.add(arabic)
+            pairs.append((arabic, latin))
+    return pairs
+
+
+def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list[str]]:
+    """Replace the Arabic spelling of an English term with its Latin one.
+
+    Three guards: a common Arabic word is never touched, a Latin side that still
+    carries Arabic letters is refused, and a pair whose Arabic side is not in the
+    text is dropped by the regex itself.
+    """
+    common = _common_words()
+    applied = 0
+    used: list[str] = []
+    for arabic, latin in sorted(pairs, key=lambda p: -len(p[0])):
+        if arabic in common:
+            continue
+        if re.search(r"[\u0621-\u064a]", latin) or not re.search(r"[A-Za-z]", latin):
+            continue
+        if len(latin) > 40 or len(arabic) < 3:
+            continue
+        body = arabic[2:] if arabic.startswith("ال") and len(arabic) > 4 else arabic
+        # Arabic glues its prefixes on: والروتاتور كاف is the same word as روتاتور كاف
+        prefix = r"((?:[وفبلك][\u064B-\u0652]*)?)(?:ال)?"
+        pattern = re.compile(r"(?<![\u0621-\u064a])" + prefix + _pattern(body)
+                             + r"(?![\u0621-\u064a])")
+        text, count = pattern.subn(lambda m, _l=latin: (m.group(1) or "") + _l, text)
+        if count:
+            applied += count
+            used.append(f"{arabic} -> {latin}")
+    return text, applied, used
+
+
+def _paragraphs(text: str) -> list[tuple[float, str]]:
+    out: list[tuple[float, str]] = []
+    for piece in re.split(r"(?=\[\d{1,2}:\d{2}\])", text):
+        piece = piece.strip()
+        if not piece:
+            continue
+        match = re.match(r"\[(\d{1,2}:\d{2})\]", piece)
+        out.append((_stamp(match.group(1)) if match else 0.0, piece))
+    return out
+
+
+def _blocks(text: str, headings: list[dict]) -> list[dict]:
+    """The original paragraphs, each under the last heading that starts before it."""
+    blocks: list[dict] = []
+    used: set[int] = set()
+    for stamp, paragraph in _paragraphs(text):
+        at = None
+        for index, heading in enumerate(headings):
+            if heading["start"] is not None and heading["start"] <= (stamp or 0.0) + 0.5:
+                at = index
+        if at is not None and at not in used:
+            for index in range(0, at + 1):
+                if index not in used:
+                    used.add(index)
+                    blocks.append({"type": headings[index]["type"],
+                                   "text": headings[index]["text"],
+                                   "start": headings[index]["start"]})
+        blocks.append({"type": "p", "text": paragraph, "start": stamp})
+    for index, heading in enumerate(headings):
+        if index not in used:
+            blocks.append({"type": heading["type"], "text": heading["text"],
+                           "start": heading["start"]})
+    return blocks
+
+
+def format_transcript(text: str, cfg) -> dict:
+    """-> {"title", "blocks", "status": ok|no-key|quota|failed, "terms": n}"""
+    if not (getattr(cfg, "gemini_api_key", "") or ""):
+        return {"title": None, "blocks": [], "status": "no-key", "terms": 0}
+    try:
+        asker = _Asker(_client(cfg), cfg)
+    except Exception:                    # noqa: BLE001 - no client, no formatting
+        log.exception("no Gemini client")
+        return {"title": None, "blocks": [], "status": "failed", "terms": 0}
+
+    title, headings = _headings(text, asker)
+    pairs = _terms(text, asker) if headings else []
+    fixed, applied, used = apply_terms(text, pairs)
+    if applied:
+        log.info("terms: %d replacements from %d pairs (%s)", applied, len(pairs),
+                 ", ".join(used[:12]))
+    else:
+        log.info("terms: %d pairs, nothing applied", len(pairs))
+
+    if not headings:
+        return {"title": title, "blocks": [], "terms": applied,
+                "status": "quota" if asker.quota else "failed"}
+    return {"title": title, "blocks": _blocks(fixed, headings),
+            "status": "ok", "terms": applied}
