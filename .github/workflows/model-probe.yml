@@ -51,4 +51,15 @@ jobs:
         run: |
           set -uo pipefail
           python -m pip install --quiet google-genai
+          echo "--- as configured ---"
+          python tests/term_selftest.py
+
+      - name: The fallback answers when the repair model is dead
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REPAIR_MODEL: gemini-2.5-flash
+        run: |
+          set -uo pipefail
+          python -m pip install --quiet google-genai
+          echo "--- REPAIR_MODEL forced to the dead gemini-2.5-flash ---"
           python tests/term_selftest.py
