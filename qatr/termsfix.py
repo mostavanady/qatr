@@ -70,7 +70,7 @@ def _load_common(path: Path = COMMON_PATH) -> set[str]:
     for line in path.read_text(encoding="utf-8").splitlines():
         word = line.strip()
         if word:
-            words.add(word)
+            words.add(normalize_arabic(word))
     return words
 
 
@@ -147,7 +147,7 @@ def _known_english(english: str) -> bool:
 def _allowed(arabic: str, curated: set[str]) -> tuple[bool, str]:
     """(may this pair replace the text, why not when it may not)."""
     words = arabic.split()
-    bare = [w.strip(".,،؟!:؛\"')(") for w in words]
+    bare = [_norm(w.strip(".,،؟!:؛\"')(")) for w in words]
     if any(word in _COMMON for word in bare):
         return False, "common"
     if len(words) == 1 and _letters(arabic) < MIN_ARABIC_LETTERS and arabic not in curated:
