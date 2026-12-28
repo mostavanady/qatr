@@ -139,7 +139,7 @@ async function handle(env, message) {
   }
   if (!(await dispatch(env, job))) {
     await env.QATR_KV.delete(key);
-    await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ. ابعت الملف تاني بعد لحظة 🙏");
+    await send(env, chatId, "حصلت مشكلة عندي ومقدرتش أبدأ التفريغ — دي مشكلة عندي مش عندك، وهراجعها.");
   }
 }
 
