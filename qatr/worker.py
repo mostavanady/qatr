@@ -275,23 +275,28 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         text = _with_timecodes(parts)
         log.info("timing: transcription %.0fs for %d pieces", time.time() - started, len(pieces))
 
+        notes: list[str] = []
         if gaps:
-            # deliver what was read, and say plainly which part is missing
-            say(MESSAGES["gap"].format(where=_where(gaps)))
+            notes.append(f"الجزء من {_where(gaps)} مش واضح في التسجيل.")
             log.warning("delivering a partial transcript, gaps: %s", gaps)
-        if not text.strip():
-            return stop("empty transcript", MESSAGES["unclear"])
 
         words = len([w for w in text.split() if not w.startswith("[")])
         per_minute = words / max(duration / 60, 0.1)
-        if not FLOOR <= per_minute <= CEILING:
-            return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
+        if not text.strip():
+            notes.append("التسجيل كله مش واضح — ماقدرتش أطلّع كلام مفهوم منه.")
+            log.warning("empty transcript on job %s", job["id"])
+        elif not FLOOR <= per_minute <= CEILING:
+            notes.append("فيه أجزاء من التفريغ مش واضحة — راجع الملف.")
+            log.warning("rate outside the band: %.0f words per minute", per_minute)
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
         text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
         log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
                  terms_stats.get("terms"), terms_stats.get("latin_before"),
                  terms_stats.get("latin_after"))
+
+        if notes:
+            text = "\n".join(notes) + "\n\n" + text
 
         title = Path(job.get("file_name") or "").stem
         if not title or title.lower() in ("voice", "lecture", "audio", "video", "file"):
