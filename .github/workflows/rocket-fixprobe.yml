@@ -1,0 +1,81 @@
+name: rocket-fixprobe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rocket
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install --quiet google-genai
+      - name: Ask Gemini for a correction map and apply it
+        env:
+          GEMINI_API_KEY: ${{ secrets.ROCKET_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, re, time
+          from google import genai
+
+          raw = open("data/probe5min.txt", encoding="utf-8").read()
+          prompt = """صحّح أخطاء التعرف الصوتي فقط في نص محاضرة طبية مصرية.
+          استبدل الكلمات اللي اتحرفت ببديلها الصح حسب السياق.
+          ممنوع تعيد الصياغة أو تحذف أو تضيف.
+          رجّع JSON بس: {"fixes": [["الغلط كما هو","الصح"]]}
+
+          النص:
+          """ + raw
+
+          client = genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                                http_options={"api_version": "v1beta"})
+          answer = ""
+          model_used = ""
+          for model in ("gemini-3.5-flash", "gemini-3.5-flash-lite"):
+              for attempt in range(3):
+                  try:
+                      r = client.models.generate_content(model=model, contents=[prompt])
+                      answer = getattr(r, "text", "") or ""
+                      model_used = model
+                      break
+                  except Exception as exc:
+                      print("fail", model, str(exc)[:120], flush=True)
+                      time.sleep(3 * (attempt + 1))
+              if answer:
+                  break
+
+          text = re.sub(r"^```(?:json)?|```$", "", answer.strip(), flags=re.M).strip()
+          s, e = text.find("{"), text.rfind("}")
+          data = json.loads(text[s:e + 1]) if s >= 0 and e > s else {}
+          fixes = [(str(a), str(b)) for a, b in (data.get("fixes") or [])]
+          print("model:", model_used)
+          print("fixes returned:", len(fixes))
+          fixed = raw
+          applied = 0
+          for a, b in fixes:
+              n = fixed.count(a)
+              if n:
+                  fixed = fixed.replace(a, b)
+                  applied += n
+          print("replacements applied:", applied)
+          print("=== BEFORE (first 30 lines) ===")
+          print("\n".join(raw.splitlines()[:30]))
+          print("=== AFTER (first 30 lines) ===")
+          print("\n".join(fixed.splitlines()[:30]))
+          print("=== FIXES ===")
+          for a, b in fixes:
+              print(f"{a}  =>  {b}")
+          open("before.txt", "w", encoding="utf-8").write(raw)
+          open("after.txt", "w", encoding="utf-8").write(fixed)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixprobe
+          path: |
+            before.txt
+            after.txt
