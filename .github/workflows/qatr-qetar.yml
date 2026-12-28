@@ -9,6 +9,8 @@ on:
   repository_dispatch:
     types: [qetar_job]
   workflow_dispatch:
+  schedule:
+    - cron: "5 8 * * *"   # 10:05 Cairo: the daily quota has just reset, drain what waited
 
 concurrency:
   group: qatr-qetar-pool-${{ github.event.client_payload.pool || 0 }}
@@ -83,6 +85,16 @@ jobs:
               > /dev/null || true
           fi
           exit 1
+
+      - name: Recordings that waited for the quota reset
+        if: github.event_name == 'schedule'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          KV_NAMESPACE_ID: ${{ vars.QETAR_KV_ID }}
+        run: python -m qatr.cli drain --max-jobs 4
 
       - name: One recording from the webhook
         if: github.event_name == 'repository_dispatch'
