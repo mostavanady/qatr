@@ -347,6 +347,9 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
                 text = "\n".join(str(block.get("text")) for block in result["blocks"]
                                   if block.get("type") == "p") or text
                 outline = {"title": result.get("title"), "blocks": result["blocks"]}
+            elif result.get("status") == "no-key":
+                log.warning("formatting: no Gemini key in the environment - the raw transcript ships")
+                say("المحاضرة اتفكّت، بس التنسيق مش متاح دلوقتي، فهتلاقي النص الخام.")
             elif result.get("status") == "quota":
                 say(MESSAGES.get("quota_day") or MESSAGES["quota"])
         except Exception:                # noqa: BLE001 - the raw transcript still ships
