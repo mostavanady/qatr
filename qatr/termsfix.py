@@ -80,8 +80,11 @@ def fix_terms(text: str, cfg, client=None) -> tuple[str, list[tuple[str, str]], 
             log.exception("no client for the term pass")
             return text, [], {"latin_before": round(before, 1), "latin_after": round(before, 1)}
 
-    models = [m for m in (getattr(cfg, "repair_model", ""), "gemini-2.5-flash",
-                          getattr(cfg, "summary_model", "")) if m]
+    # The repair model first, then the lite models this key can actually call.
+    # gemini-2.5-flash answers 404 for new accounts, so it must never be a fallback.
+    candidates = (getattr(cfg, "repair_model", ""), "gemini-3.5-flash-lite",
+                  "gemini-3.1-flash-lite", getattr(cfg, "summary_model", ""))
+    models = list(dict.fromkeys(m for m in candidates if m))
     for model in models:
         for attempt in range(3):
             try:
@@ -94,6 +97,8 @@ def fix_terms(text: str, cfg, client=None) -> tuple[str, list[tuple[str, str]], 
                 time.sleep(3 * (attempt + 1))
         if pairs:
             break
+    if not pairs:
+        log.warning("term pass got no answer from any of %s", models)
 
     out, applied = apply(text, pairs)
     after = latin_share(out)
