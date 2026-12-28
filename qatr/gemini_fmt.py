@@ -310,6 +310,8 @@ def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list
             continue
         if re.search(r"[A-Za-z]", arabic):
             continue                     # the model echoed a word that was Latin already
+        if len(arabic.split()) > 3:
+            continue                     # a long phrase is where a translation slips in
         if _carries_arabic_words(arabic, common):
             continue                     # a phrase that hides a normal Arabic word inside it
         if latin.lower() in _BAD_LATIN:
