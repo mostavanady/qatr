@@ -77,6 +77,7 @@ def _load_common(path: Path = COMMON_PATH) -> set[str]:
 _COMMON = _load_common()
 
 MEDICAL_WORDS_PATH = Path(__file__).resolve().parent.parent / "data" / "medical_wordlist.txt"
+EXTRA_WORDS_PATH = Path(__file__).resolve().parent.parent / "data" / "medical_extra.txt"
 
 
 def _load_medical(path: Path = MEDICAL_WORDS_PATH) -> set[str]:
@@ -106,7 +107,11 @@ def _curated_english() -> set[str]:
         return set()
 
 
-_MEDICAL = _load_medical() | _curated_english() | {
+ENGLISH_COMMON_PATH = Path(__file__).resolve().parent.parent / "data" / "english_common.txt"
+_ENGLISH_COMMON = _load_medical(ENGLISH_COMMON_PATH)
+_CURATED_ENGLISH = _curated_english()
+
+_MEDICAL = _load_medical() | _load_medical(EXTRA_WORDS_PATH) | _CURATED_ENGLISH | {
     "ct", "mri", "x-ray", "tb", "xr", "us", "ecg", "iv", "im", "hr", "bp", "kg", "cm", "mm",
     "chest", "lung", "heart", "bone", "blood", "brain", "bowel", "fluid", "air", "pain", "test",
 }
@@ -118,16 +123,23 @@ def _letters(text: str) -> int:
 
 
 def _known_english(english: str) -> bool:
+    """A word the model proposes has to be a real medical word.
+
+    Curated terms and the extra list are trusted as they are. A word from the
+    big public list is trusted only when it is not also one of the five thousand
+    most common English words: that is what keeps "turkey" and "miller" out
+    while "effusion" and "bronchogram" stay.
+    """
     phrase = " ".join(english.lower().split())
-    if phrase in _MEDICAL:
+    if " " in phrase and phrase in _MEDICAL:
         return True
     for word in re.split(r"[\s\-/]+", english.lower()):
         word = word.strip(".,()")
-        if not word:
-            continue
-        if word in {"of", "the", "and", "in", "to"}:
+        if not word or word in {"of", "the", "and", "in", "to"}:
             continue
         if word not in _MEDICAL:
+            return False
+        if word not in _CURATED_ENGLISH and word in _ENGLISH_COMMON:
             return False
     return True
 
@@ -167,11 +179,9 @@ def apply(text: str, pairs: list[tuple[str, str]],
     refused = {"common": 0, "short": 0, "absent": 0, "notmedical": 0}
     for arabic, english in sorted(pairs, key=lambda pair: len(pair[0].split()), reverse=True):
         ok, why = _allowed(arabic, curated)
-        # the model is the authority on what is English; the medical word list
-        # only gets a say on short fragments, where a wrong word does the most
-        # damage inside an ordinary Arabic sentence
-        if ok and not _known_english(english) and len(arabic.split()) == 1 \
-                and _letters(arabic) < 7:
+        # the model proposes, the medical word list verifies: a word that is not
+        # in it is an invention ("turkey", "ship", "miller") and is refused
+        if ok and not _known_english(english):
             ok, why = False, "notmedical"
         if not ok:
             refused[why] = refused.get(why, 0) + 1
