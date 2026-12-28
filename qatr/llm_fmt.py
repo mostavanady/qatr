@@ -45,7 +45,8 @@ STAGE_ONE = (
     '{"topic":"<one short Arabic sentence: what this part of the lecture is about>",'
     '"terms":[["<arabic as written>","<english latin>"]]}\n'
     "topic: Egyptian Arabic, concrete, no filler.\n"
-    "terms: every ENGLISH word that the recognizer wrote in Arabic letters, e.g. "
+    "terms: EVERY English word that the recognizer wrote in Arabic letters - even a short one, even "
+    "one that repeats - e.g. "
     "روتاتور كاف -> rotator cuff ; امبينجمينت -> impingement ; سيندروم -> syndrome. "
     "The second element MUST be Latin letters. Skip ordinary Arabic words. If there are none, "
     'use "terms": [].\n\nTEXT:\n'
@@ -186,11 +187,23 @@ def format_transcript(text):
         if number:
             time.sleep(1)
         stamp = re.search(r"\[(\d{1,2}:\d{2})\]", chunk)
-        answer = _call(STAGE_ONE, chunk, 700)
+        answer = _call(STAGE_ONE, chunk, 1500)
         if not answer:
             continue
         topic = str(answer.get("topic") or "").strip()
-        _terms_from(answer.get("terms"), terms)
+        found = answer.get("terms") or []
+        _terms_from(found, terms)
+        # a thin answer means the part was too long to enumerate: ask again in
+        # two halves, one extra call each, and only when it looks thin
+        if len(found) < 20 and len(chunk) > 1200:
+            half = len(chunk) // 2
+            cut = chunk.rfind(" [", 0, half) or half
+            for piece in (chunk[:cut], chunk[cut:]):
+                if len(piece.strip()) < 400:
+                    continue
+                more = _call(STAGE_ONE, piece, 1500)
+                if more:
+                    _terms_from(more.get("terms"), terms)
         if topic:
             parts.append({"start": stamp.group(1) if stamp else None, "topic": topic})
     if not parts:

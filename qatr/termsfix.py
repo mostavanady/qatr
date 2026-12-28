@@ -13,6 +13,8 @@ import re
 import time
 from pathlib import Path
 
+from .terms import normalize_arabic
+
 log = logging.getLogger("qatr.termsfix")
 
 PROMPT = """You get a transcript of an Egyptian medical lecture. Some English terms were written in
@@ -91,29 +93,61 @@ def _allowed(arabic: str, curated: set[str]) -> tuple[bool, str]:
     return True, ""
 
 
+def _norm(text: str) -> str:
+    return normalize_arabic(text)
+
+
 def apply(text: str, pairs: list[tuple[str, str]],
           curated: set[str] | None = None) -> tuple[str, list[tuple[str, str]]]:
-    """Swap each pair only where that exact fragment stands alone in the text.
+    """Swap each pair where it stands in the text, tolerant of spelling noise.
+
+    Matching is on the normalised form (no diacritics, one space, unified
+    alef/ya/ta) so the model's spelling of a fragment does not have to match
+    the transcript character for character; the text keeps its own punctuation.
 
     A replacement is refused when the Arabic side is an ordinary Arabic word or
-    a short word that is not in the reviewed dictionary: a wrong English word
-    in the middle of an Arabic sentence costs more than the term it restores.
+    a short word outside the reviewed dictionary: a wrong English word in the
+    middle of an Arabic sentence costs more than the term it restores.
     """
     curated = curated or set()
+    tokens = text.split()
+    flat = [_norm(token) for token in tokens]
+    used = [False] * len(tokens)
     applied: list[tuple[str, str]] = []
-    refused = {"common": 0, "short": 0}
-    for ar, en in sorted(pairs, key=lambda pair: len(pair[0]), reverse=True):
-        ok, why = _allowed(ar, curated)
+    refused = {"common": 0, "short": 0, "absent": 0}
+    for arabic, english in sorted(pairs, key=lambda pair: len(pair[0].split()), reverse=True):
+        ok, why = _allowed(arabic, curated)
         if not ok:
             refused[why] = refused.get(why, 0) + 1
             continue
-        pattern = r"(?<![\u0600-\u06ff])" + re.escape(ar) + r"(?![\u0600-\u06ff])"
-        if re.search(pattern, text):
-            text = re.sub(pattern, en, text)
-            applied.append((ar, en))
-    log.info("term map: %d applied, refused %d common and %d short",
-             len(applied), refused.get("common", 0), refused.get("short", 0))
-    return text, applied
+        wanted = [_norm(word) for word in arabic.split() if _norm(word)]
+        if not wanted:
+            continue
+        size = len(wanted)
+        hit = False
+        index = 0
+        while index <= len(tokens) - size:
+            window = flat[index:index + size]
+            if window == wanted and not any(used[index:index + size]):
+                last = tokens[index + size - 1]
+                trail = re.search(r"[^\w]*$", last).group(0)
+                tokens[index] = english + trail
+                for offset in range(1, size):
+                    tokens[index + offset] = ""
+                for offset in range(size):
+                    used[index + offset] = True
+                hit = True
+                index += size
+            else:
+                index += 1
+        if hit:
+            applied.append((arabic, english))
+        else:
+            refused["absent"] = refused.get("absent", 0) + 1
+    log.info("term map: %d applied, refused %d common, %d short, %d not in the text",
+             len(applied), refused.get("common", 0), refused.get("short", 0),
+             refused.get("absent", 0))
+    return " ".join(token for token in tokens if token), applied
 
 
 def fix_terms(text: str, cfg=None, client=None) -> tuple[str, list[tuple[str, str]], dict]:
