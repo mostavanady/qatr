@@ -68,6 +68,19 @@ jobs:
             -H "Authorization: Bearer $CF_API_TOKEN" -H "content-type: application/json" \
             --data '{"enabled":true}' | jq -c '{success,errors,result}'
 
+      - name: Cron trigger that rescues stuck jobs
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          echo "--- every 15 minutes: re-dispatch a job whose dispatch run never started ---"
+          curl -s -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/qatr2/schedules" \
+            -H "Authorization: Bearer $CF_API_TOKEN" -H "content-type: application/json" \
+            --data '[{"cron":"*/15 * * * *"}]' \
+            | tee /tmp/sched.json | jq -c '{success,errors,result}'
+          jq -e '.success == true' /tmp/sched.json > /dev/null || { echo "cron trigger was refused"; exit 1; }
+
       - name: Confirm the live script greets the sender
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -82,5 +95,11 @@ jobs:
             echo "ACK present in the live worker"
           else
             echo "ACK MISSING in the live worker"
+            exit 1
+          fi
+          if grep -q "sweepPending" /tmp/live.js; then
+            echo "stuck-job sweep present in the live worker"
+          else
+            echo "SWEEP MISSING in the live worker"
             exit 1
           fi
