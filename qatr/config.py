@@ -49,7 +49,7 @@ class Config:
     engine: str = "gemini"                 # gemini | groq | cloudflare | whisper | tinyasr
     transcribe_model: str = "gemini-3.1-flash-lite"
     summary_model: str = "gemini-3.8-flash"
-    repair_model: str = "gemini-3.8-flash"      # the term-repair pass gets the stronger model
+    repair_model: str = "gemini-3.5-flash"      # 3.8-flash answers 429 on this key; 3.5-flash works
     stage2_model: str = "gemini-2.5-flash"      # STAGE2_MODEL: it fixes the terms, the lite one does not
     stage2_provider: str = "gemini"             # STAGE2_PROVIDER: gemini | cf
     stage2_clean: bool = True                   # a guarded cleaning pass after the terms
