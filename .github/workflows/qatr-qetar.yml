@@ -9,8 +9,6 @@ on:
   repository_dispatch:
     types: [qetar_job]
   workflow_dispatch:
-  schedule:
-    - cron: "5 8 * * *"   # 10:05 Cairo: the daily quota has just reset, drain what waited
 
 concurrency:
   group: qatr-qetar-pool-${{ github.event.client_payload.pool || 0 }}
@@ -86,8 +84,11 @@ jobs:
           fi
           exit 1
 
-      - name: Recordings that waited for the quota reset
-        if: github.event_name == 'schedule'
+      # The daily cron that used to live here never fired once, so the worker now
+      # re-dispatches a stuck job itself every 15 minutes. This step stays as the
+      # manual drain: run the workflow by hand to push the queue forward.
+      - name: Drain the queue by hand
+        if: github.event_name == 'workflow_dispatch'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_QETAR }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
