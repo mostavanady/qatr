@@ -184,6 +184,36 @@ def _headings(text: str, asker: _Asker) -> tuple[str | None, list[dict]]:
     return title, found
 
 
+_BAD_LATIN = {"the", "a", "an", "of", "in", "and", "to", "is", "it", "at", "on",
+              "for", "with", "or", "be", "was", "this", "that", "you", "we"}
+
+
+def _medical_words() -> set[str]:
+    """The 39k term list, used only as a filter: a Latin side that is not a known
+    medical word is refused, so a guess like "the" cannot land in the lecture."""
+    path = Path(__file__).resolve().parent.parent / "data" / "medical_wordlist.txt"
+    words: set[str] = set()
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            word = line.strip().lower()
+            if word and " " not in word:
+                words.add(word)
+    except OSError:
+        log.warning("no medical_wordlist.txt: the medical-word guard is off")
+    return words
+
+
+def _known_medical(latin: str, vocabulary: set[str]) -> bool:
+    if not vocabulary:
+        return True
+    if re.fullmatch(r"[A-Z]{2,6}", latin):
+        return True
+    lowered = latin.lower()
+    if lowered in vocabulary:
+        return True
+    return any(token.strip(",.()") in vocabulary for token in lowered.split())
+
+
 def _common_words() -> set[str]:
     path = Path(__file__).resolve().parent.parent / "data" / "arabic_common.txt"
     words: set[str] = set()
@@ -255,7 +285,9 @@ def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list
             continue
         if re.search(r"[A-Za-z]", arabic):
             continue                     # the model echoed a word that was Latin already
-        if len(latin) > 40 or len(arabic) < 3:
+        if latin.lower() in _BAD_LATIN:
+            continue
+        if len(latin) > 40 or len(arabic) < 4 or len(latin) < 3:
             continue
         body = arabic[2:] if arabic.startswith("ال") and len(arabic) > 4 else arabic
         # Arabic glues its prefixes on: والروتاتور كاف is the same word as روتاتور كاف
