@@ -167,7 +167,11 @@ def apply(text: str, pairs: list[tuple[str, str]],
     refused = {"common": 0, "short": 0, "absent": 0, "notmedical": 0}
     for arabic, english in sorted(pairs, key=lambda pair: len(pair[0].split()), reverse=True):
         ok, why = _allowed(arabic, curated)
-        if ok and not _known_english(english):
+        # the model is the authority on what is English; the medical word list
+        # only gets a say on short fragments, where a wrong word does the most
+        # damage inside an ordinary Arabic sentence
+        if ok and not _known_english(english) and len(arabic.split()) == 1 \
+                and _letters(arabic) < 7:
             ok, why = False, "notmedical"
         if not ok:
             refused[why] = refused.get(why, 0) + 1
