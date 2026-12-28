@@ -40,6 +40,19 @@ Rules:
 TEXT:
 """
 
+REWRITE_PROMPT = """النص ده تفريغ آلي لمحاضرة طبية مصرية، فيه أخطاء تعرف صوتي كثيرة.
+أعد كتابته عربي سليم بنفس المحتوى والمعنى، من غير حذف أفكار أو إضافة كلام جديد.
+
+قواعد إلزامية:
+1. كل كلمة أو مصطلح إنجليزي لازم يتكتب بحروف لاتينية. لو الكلمة مش واضحة، اكتبها زي ما
+   تتوقع نطقها بالإنجليزي (best-guess spelling). ممنوع تسيب أي كلمة إنجليزي بحروف عربي.
+2. حافظ على ترتيب المحاضرة وعلى العلامات الزمنية [mm:ss] زي ما هي في أول كل فقرة.
+3. ممنوع أي تنسيق: لا backticks ولا ** ولا عناوين ولا رموز غريبة. نص عادي بس.
+4. متضفش شرح ولا تعليق.
+
+النص:
+"""
+
 TERM_PROMPT = """You read a transcript of an Egyptian medical lecture in which the
 recognizer wrote English medical words in Arabic letters (ديزيز, روتاتور كاف, امبينجمينت).
 
@@ -296,6 +309,38 @@ def _carries_arabic_words(arabic: str, common: set[str]) -> bool:
     return False
 
 
+def _clean(text: str) -> str:
+    """The model decorates Latin words with backticks and stars: take them out."""
+    text = text.replace("`", "").replace("**", "").replace("__", "")
+    text = re.sub(r"[ \t]+", " ", text)
+    return text.strip()
+
+
+def _rewrite(text: str, asker: _Asker) -> tuple[str, int, int]:
+    """Rewrite each part into clean Arabic with the English in Latin letters.
+
+    A part whose answer changed length by more than 10-20% is not trusted: the
+    original text of that part is kept, so no sentence can quietly disappear.
+    """
+    out: list[str] = []
+    done = kept = 0
+    for chunk in _chunks(text):
+        answer = _clean(asker.ask(REWRITE_PROMPT + chunk))
+        if not answer:
+            out.append(chunk)
+            kept += 1
+            continue
+        if not 0.9 <= len(answer) / max(len(chunk), 1) <= 1.2:
+            log.warning("rewrite changed the length of a part (%d vs %d chars) - keeping the original",
+                        len(answer), len(chunk))
+            out.append(chunk)
+            kept += 1
+            continue
+        out.append(answer)
+        done += 1
+    return "\n".join(out), done, kept
+
+
 def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list[str]]:
     """Replace the Arabic spelling of an English term with its Latin one.
 
@@ -379,17 +424,11 @@ def format_transcript(text: str, cfg) -> dict:
         return {"title": None, "blocks": [], "status": "failed", "terms": 0}
 
     title, headings = _headings(text, asker)
-    pairs = _terms(text, asker) if headings else []
-    fixed, applied, used = apply_terms(text, pairs)
-    if applied:
-        log.info("terms: %d replacements from %d pairs", applied, len(pairs))
-        for line in used:
-            log.info("term: %s", line)
-    else:
-        log.info("terms: %d pairs, nothing applied", len(pairs))
+    fixed, rewritten, kept = _rewrite(text, asker) if headings else (text, 0, 0)
+    log.info("rewrite: %d parts rewritten, %d kept as they came", rewritten, kept)
 
     if not headings:
-        return {"title": title, "blocks": [], "terms": applied,
+        return {"title": title, "blocks": [], "terms": rewritten,
                 "status": "quota" if asker.quota else "failed"}
     return {"title": title, "blocks": _blocks(fixed, headings),
-            "status": "ok", "terms": applied}
+            "status": "ok", "terms": rewritten}
