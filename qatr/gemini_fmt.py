@@ -220,6 +220,8 @@ def apply_terms(text: str, pairs: list[tuple[str, str]]) -> tuple[str, int, list
             continue
         if re.search(r"[\u0621-\u064a]", latin) or not re.search(r"[A-Za-z]", latin):
             continue
+        if re.search(r"[A-Za-z]", arabic):
+            continue                     # the model echoed a word that was Latin already
         if len(latin) > 40 or len(arabic) < 3:
             continue
         body = arabic[2:] if arabic.startswith("ال") and len(arabic) > 4 else arabic
