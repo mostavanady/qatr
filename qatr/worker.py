@@ -35,16 +35,15 @@ log = logging.getLogger("qatr.worker")
 
 MESSAGES = {
     "not_audio": "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت.",
-    "unclear": "الصوت مش مفهوم. ابعت التسجيل تاني بصوت أوضح.",
+    "unclear": "الملف وصل، بس مفيش كلام اتفهم فيه — غالبًا التسجيل ساكت أو الصوت واطي.",
     "quota": ("في ضغط على طلبات التفريغ دلوقتي — جرّب تاني بعد ٥ دقايق 🙏"),
     "quota_day": ("خلصت حصة التفريغ بتاعتي النهاردة. هرجع أشتغل تاني الساعة ١٠ الصبح "
                   "بتوقيت القاهرة — ابعت التسجيل بعد كده وأنا هوصلك النص 🙏"),
-    "gap": ("الجزء من الدقيقة {where} في التسجيل مش اتفهم.\n"
-            "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
-    "download": ("مش عارف أنزّل الملف من تليجرام دلوقتي — ده بيحصل لو الملف كبير "
-                 "أو السيرفر مشغول.\nابعت الملف تاني بعد دقيقة 🙏"),
+    "gap": "الجزء من الدقيقة {where} في التسجيل مش اتفهم — هتلاقيه معلّم في الـPDF.",
+    "download": ("مش عارف أنزّل الملف من تليجرام دلوقتي — دي مشكلة عندي مش عندك، "
+                 "وهجرب تاني لوحدي."),
     "temporary": ("حصلت مشكلة مؤقتة عندي وأنا بفرّغ التسجيل.\n"
-                  "ابعت التسجيل تاني بعد شوية 🙏"),
+                  "دي مشكلة عندي مش عندك، وهحاول تاني. 🙏"),
 }
 
 FLOOR = 40                 # below this a piece carries no usable speech
@@ -265,6 +264,23 @@ def _where(gaps: list[tuple[float, float]]) -> str:
     return " و ".join(parts)
 
 
+def _mmss(seconds: float) -> str:
+    seconds = max(int(seconds), 0)
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _marked(blocks: list[dict], marks: list[tuple[float, float]]) -> list[dict]:
+    """Put a small line in the document where the recording could not be understood."""
+    out = list(blocks)
+    for start, end in marks:
+        note = f"⚠️ الجزء من {_mmss(start)} إلى {_mmss(end)} مش واضح في التسجيل."
+        if any(note == str(block.get("text")) for block in out):
+            continue
+        out.append({"type": "p", "text": note, "start": float(start)})
+    out.sort(key=lambda block: float(block.get("start") or 0.0))
+    return out
+
+
 def _deliver(work: Path, meta: DocMeta, text: str, job: dict, tg: Telegram,
              cfg: Config | None = None, parts: list | None = None) -> None:
     """Write the designed PDF and the TXT, then send both named after the lecture."""
@@ -328,13 +344,20 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
 
         words = len([w for w in text.split() if not w.startswith("[")])
         per_minute = words / max(duration / 60, 0.1)
-        if not FLOOR <= per_minute <= CEILING:
-            return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
+        thin = not FLOOR <= per_minute <= CEILING
+        if thin:
+            # a thin transcript is not a reason to send the lecture back: it ships,
+            # with the unclear part marked on the page
+            log.warning("quality gate: %.0f words per minute - delivering anyway", per_minute)
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
         # Formatting is Gemini's job now: one model, one path. It returns the
         # title, the Arabic headings and the text with the English words in
         # Latin letters. Everything local (lexicon, word list) stays out of it.
+        marks: list[tuple[float, float]] = list(gaps)
+        if thin:
+            marks.append((0.0, duration))
+            say("التسجيل فيه أجزاء مش واضحة — علّمتها لك في الـPDF.")
         outline = None
         try:
             from . import gemini_fmt
@@ -344,9 +367,10 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             log.info("formatting: %s in %.0fs (%d blocks)", result.get("status"),
                      time.time() - started_format, len(result.get("blocks") or []))
             if result.get("blocks"):
-                text = "\n".join(str(block.get("text")) for block in result["blocks"]
+                blocks = _marked(result["blocks"], marks)
+                text = "\n".join(str(block.get("text")) for block in blocks
                                   if block.get("type") == "p") or text
-                outline = {"title": result.get("title"), "blocks": result["blocks"]}
+                outline = {"title": result.get("title"), "blocks": blocks}
             elif result.get("status") == "no-key":
                 log.warning("formatting: no Gemini key in the environment - the raw transcript ships")
                 say("المحاضرة اتفكّت، بس التنسيق مش متاح دلوقتي، فهتلاقي النص الخام.")
