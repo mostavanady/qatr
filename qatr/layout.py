@@ -80,6 +80,14 @@ def _escape(text: str) -> str:
     return html.escape(text, quote=False)
 
 
+_LATIN_WORD = re.compile(r"[A-Za-z][A-Za-z0-9\-\./'\u2019]*")
+
+
+def _latin(html_text: str) -> str:
+    """An English word inside an Arabic line stays one word: isolated and unbroken."""
+    return _LATIN_WORD.sub(lambda m: f'<bdi class="lat">{m.group(0)}</bdi>', html_text)
+
+
 def _inline(text: str, terms: list[str], glosses: dict[str, str], seen: set[str]) -> str:
     """Arabic text with English terms isolated, coloured and, the first time a
     curated term appears, glossed in Arabic."""
@@ -100,7 +108,7 @@ def _inline(text: str, terms: list[str], glosses: dict[str, str], seen: set[str]
             kept.append((start, end, term))
             last_end = end
     for start, end, term in kept:
-        out.append(_escape(text[pos:start]))
+        out.append(_latin(_escape(text[pos:start])))
         shown = text[start:end]
         gloss = ""
         if term not in seen and glosses.get(term):
@@ -108,7 +116,7 @@ def _inline(text: str, terms: list[str], glosses: dict[str, str], seen: set[str]
             gloss = f'<span class="gloss">{_escape(glosses[term])}</span>'
         out.append(f'<bdi class="term">{_escape(shown)}</bdi>{gloss}')
         pos = end
-    out.append(_escape(text[pos:]))
+    out.append(_latin(_escape(text[pos:])))
     return "".join(out)
 
 
@@ -478,6 +486,7 @@ h1 {{ font-family: {head_font}; font-size: 26pt; line-height: 1.3; margin: 0 0 1
 .tc {{ float: left; width: 12mm; color: #9aa3ad; font-size: 7.5pt; font-family: {FONT_MONO};
   direction: ltr; text-align: left; }}
 .cell {{ display: block; margin: 0 20mm 0 14mm; text-align: right; }}
+.lat {{ direction: ltr; unicode-bidi: isolate; white-space: nowrap; }}
 .term {{ color: {PALETTE[1]}; background: rgba(163,84,42,.09); border-radius: 3px; padding: 0 1mm;
   unicode-bidi: isolate; }}
 .gloss {{ color: #6b7480; font-size: 8.5pt; }}
