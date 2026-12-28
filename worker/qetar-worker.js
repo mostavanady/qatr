@@ -197,7 +197,7 @@ async function knownChats(env) {
     const page = await env.QATR_KV.list({ prefix: "job:", limit: 1000, cursor });
     for (const key of page.keys) {
       const job = await env.QATR_KV.get(key.name, "json");
-      if (job && job.chat_id) chats.add(job.chat_id);
+      if (job && job.chat_id && job.chat_id !== 1) chats.add(job.chat_id);
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
