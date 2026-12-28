@@ -96,7 +96,7 @@ class Config:
             engine=engine,
             transcribe_model=_env("TRANSCRIBE_MODEL", "gemini-3.1-flash-lite"),
             summary_model=_env("SUMMARY_MODEL", "gemini-3.8-flash"),
-            repair_model=_env("REPAIR_MODEL", "gemini-3.8-flash"),
+            repair_model=_env("REPAIR_MODEL", "gemini-3.5-flash"),
             stage2_model=_env("STAGE2_MODEL", "gemini-2.5-flash"),
             stage2_provider=(_env("STAGE2_PROVIDER", "gemini") or "gemini").lower(),
             stage2_clean=_env("STAGE2_CLEAN", "1") not in ("0", "false", "False"),
