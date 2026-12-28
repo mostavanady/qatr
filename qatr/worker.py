@@ -36,8 +36,8 @@ MESSAGES = {
     "not_audio": "ده مش ملف صوت. ابعته mp3 أو m4a أو ogg أو wav، أو فيديو فيه صوت.",
     "unclear": "الصوت مش مفهوم. ابعت التسجيل تاني بصوت أوضح.",
     "quota": ("في ضغط على طلبات التفريغ دلوقتي — جرّب تاني بعد ٥ دقايق 🙏"),
-    "quota_day": ("خلصت حصة التفريغ بتاعتي النهاردة. هرجع أشتغل تاني الساعة ١٠ الصبح "
-                  "بتوقيت القاهرة — ابعت التسجيل بعد كده وأنا هوصلك النص 🙏"),
+    "quota_day": ("خلصت حصة التفريغ بتاعتي النهاردة، وهيرجع ١٠ الصبح بتوقيت القاهرة.\n"
+                  "التسجيل محفوظ عندي وهيتفرّغ لوحده بعد كده — مش محتاج تبعته تاني 🙏"),
     "gap": ("الجزء من الدقيقة {where} في التسجيل مش اتفهم.\n"
             "ابعت التسجيل تاني، أو ابعت الجزء ده لوحده وأنا أكمله."),
     "download": ("مش عارف أنزّل الملف من تليجرام دلوقتي — ده بيحصل لو الملف كبير "
@@ -51,6 +51,8 @@ TARGET_MIN, TARGET_MAX = 100, 150   # a lecture's natural speaking rate
 CEILING = 220              # above this the answer ran away
 ATTEMPTS = 2               # tries per piece before it is split
 PIECES_IN_FLIGHT = 2       # pieces read at the same time, inside the token budget
+QUOTA_MAX_TRIES = 6        # rate-limit tries for the whole job before it waits for the reset
+QUOTA_MAX_SECONDS = 300    # ... or five minutes, whichever comes first
 SPLIT_AT = 200             # seconds; a piece longer than this can be cut in half
 
 
@@ -93,6 +95,28 @@ def _quota_like(exc: Exception) -> bool:
                                          "too many requests"))
 
 
+_quota_tries = 0
+_quota_started = 0.0
+
+
+def _reset_quota_budget() -> None:
+    global _quota_tries, _quota_started
+    _quota_tries = 0
+    _quota_started = 0.0
+
+
+def _count_quota_failure() -> None:
+    """Spend one try of the job's rate-limit budget; running out means today is gone."""
+    global _quota_tries, _quota_started
+    _quota_tries += 1
+    if not _quota_started:
+        _quota_started = time.time()
+    waited = time.time() - _quota_started
+    if _quota_tries >= QUOTA_MAX_TRIES or waited >= QUOTA_MAX_SECONDS:
+        raise QuotaError(
+            f"rate limit for {_quota_tries} tries over {waited:.0f}s - the daily quota is spent")
+
+
 def _attempt(engine, chunk: Path, seconds: float) -> str:
     """One transcription attempt; a busy service is waited out, a failure is an empty answer."""
     for wait in (0, 20, 45):
@@ -106,7 +130,8 @@ def _attempt(engine, chunk: Path, seconds: float) -> str:
                 log.exception("an attempt failed on %s", chunk.name)
                 return ""
             log.warning("rate limited on %s: %s", chunk.name, str(exc)[:140])
-    return ""
+            _count_quota_failure()
+    raise QuotaError("the service stayed busy for every try on this piece")
 
 
 def _read_span(cfg: Config, engine, source: Path, start: float, length: float,
@@ -243,6 +268,8 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
     Path(cfg.work_dir).mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f"qatr-{job['id'][:8]}-", dir=str(cfg.work_dir)))
 
+    _reset_quota_budget()
+
     def say(text: str) -> None:
         try:
             tg.send_message(chat_id, text)
@@ -310,10 +337,15 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
         return "done"
 
     except QuotaError as exc:
-        daily = any(word in str(exc).lower()
-                    for word in ("per day", "perday", "daily", "rpd", "quota exceeded"))
-        return stop(f"quota: {str(exc)[:200]}",
-                    MESSAGES["quota_day"] if daily else MESSAGES["quota"])
+        # keep the recording and put it back in the queue: the daily quota resets at
+        # 10:00 Cairo and the scheduled drain picks it up from there
+        log.warning("quota spent, the job waits for the reset: %s", str(exc)[:200])
+        try:
+            store.set_status(job["id"], "pending", error=f"quota: {str(exc)[:200]}")
+        except Exception:                     # noqa: BLE001 - the message matters more
+            log.debug("could not requeue", exc_info=True)
+        say(MESSAGES["quota_day"])
+        return "pending"
     except TelegramError as exc:
         return stop(f"download: {str(exc)[:300]}", MESSAGES["download"])
     except AudioError as exc:
