@@ -75,11 +75,61 @@ def _load_common(path: Path = COMMON_PATH) -> set[str]:
 
 
 _COMMON = _load_common()
+
+MEDICAL_WORDS_PATH = Path(__file__).resolve().parent.parent / "data" / "medical_wordlist.txt"
+
+
+def _load_medical(path: Path = MEDICAL_WORDS_PATH) -> set[str]:
+    """Every English word we are willing to write into an Arabic sentence.
+
+    The list is only a *validator* here: a word the model proposes has to be a
+    known medical word. It is never used to look for Arabic spellings, which is
+    what made the word list destructive before.
+    """
+    words: set[str] = set()
+    if not path.exists():
+        return words
+    for line in path.read_text(encoding="utf-8").splitlines():
+        word = line.strip().lower()
+        if word:
+            words.add(word)
+    return words
+
+
+def _curated_english() -> set[str]:
+    try:
+        from .terms import Vocabulary
+
+        vocab = Vocabulary.load()
+        return {term.lower() for term in vocab.english[:vocab.curated_count]}
+    except Exception:                    # noqa: BLE001 - the list is a nicety
+        return set()
+
+
+_MEDICAL = _load_medical() | _curated_english() | {
+    "ct", "mri", "x-ray", "tb", "xr", "us", "ecg", "iv", "im", "hr", "bp", "kg", "cm", "mm",
+    "chest", "lung", "heart", "bone", "blood", "brain", "bowel", "fluid", "air", "pain", "test",
+}
 MIN_ARABIC_LETTERS = 5
 
 
 def _letters(text: str) -> int:
     return len(_ARABIC.findall(text))
+
+
+def _known_english(english: str) -> bool:
+    phrase = " ".join(english.lower().split())
+    if phrase in _MEDICAL:
+        return True
+    for word in re.split(r"[\s\-/]+", english.lower()):
+        word = word.strip(".,()")
+        if not word:
+            continue
+        if word in {"of", "the", "and", "in", "to"}:
+            continue
+        if word not in _MEDICAL:
+            return False
+    return True
 
 
 def _allowed(arabic: str, curated: set[str]) -> tuple[bool, str]:
@@ -114,9 +164,11 @@ def apply(text: str, pairs: list[tuple[str, str]],
     flat = [_norm(token) for token in tokens]
     used = [False] * len(tokens)
     applied: list[tuple[str, str]] = []
-    refused = {"common": 0, "short": 0, "absent": 0}
+    refused = {"common": 0, "short": 0, "absent": 0, "notmedical": 0}
     for arabic, english in sorted(pairs, key=lambda pair: len(pair[0].split()), reverse=True):
         ok, why = _allowed(arabic, curated)
+        if ok and not _known_english(english):
+            ok, why = False, "notmedical"
         if not ok:
             refused[why] = refused.get(why, 0) + 1
             continue
@@ -144,9 +196,9 @@ def apply(text: str, pairs: list[tuple[str, str]],
             applied.append((arabic, english))
         else:
             refused["absent"] = refused.get("absent", 0) + 1
-    log.info("term map: %d applied, refused %d common, %d short, %d not in the text",
-             len(applied), refused.get("common", 0), refused.get("short", 0),
-             refused.get("absent", 0))
+    log.info("term map: %d applied, refused %d common, %d short, %d not a medical word, "
+             "%d not in the text", len(applied), refused.get("common", 0),
+             refused.get("short", 0), refused.get("notmedical", 0), refused.get("absent", 0))
     return " ".join(token for token in tokens if token), applied
 
 
