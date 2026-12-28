@@ -332,49 +332,25 @@ def process_job(cfg: Config, store, job: dict, tg: Telegram | None = None,
             return stop(f"{per_minute:.0f} words per minute", MESSAGES["unclear"])
 
         log.info("transcript: %s words, %.0f per minute", words, per_minute)
-        if getattr(engine, "local", False):
-            # A local model cannot be told to keep English terms, so the terms
-            # are put back afterwards: the offline lexicon first (free, no
-            # network), then one GitHub Models request that proposes the
-            # remaining Arabic-script English words as {ar, en} pairs. If that
-            # call fails or has no allowance left, the lexicon result stands and
-            # the lecture still ships.
-            text, hits = termfix.restore_english_terms(text, Vocabulary.load(cfg.terms_file))
-            log.info("term pass: lexicon, %d terms restored", len(hits))
-            try:
-                before = termfix.latin_share(text)
-                text, pairs, stats = termsfix.fix_terms(text, cfg)
-                log.info("term pass: model %s pairs, Latin %.1f%% -> %.1f%%",
-                         len(pairs or []), before, termfix.latin_share(text))
-            except Exception:            # noqa: BLE001 - the lexicon pass already ran
-                log.warning("term pass: the model call failed, keeping the lexicon pass",
-                            exc_info=True)
-        else:
-            text, _pairs, terms_stats = termsfix.fix_terms(text, cfg)
-            log.info("term pass: %s, Latin %.1f%% -> %.1f%%",
-                     terms_stats.get("terms"), terms_stats.get("latin_before"),
-                     terms_stats.get("latin_after"))
-
-        # One keyless model call: Arabic title, Arabic outline, and the English
-        # words the recognizer wrote in Arabic letters. It costs a few seconds
-        # and nothing else; when it fails the rules outline and the lexicon
-        # still produce the same document.
+        # Formatting is Gemini's job now: one model, one path. It returns the
+        # title, the Arabic headings and the text with the English words in
+        # Latin letters. Everything local (lexicon, word list) stays out of it.
         outline = None
-        vocab = Vocabulary.load(cfg.terms_file)
         try:
-            from . import llm_fmt
+            from . import gemini_fmt
 
-            # the model needs the times: each paragraph goes in with its [mm:ss]
-            outline = llm_fmt.format_transcript(_with_timecodes(parts))
-            pairs = [(ar, en) for ar, en in (outline.get("terms") or {}).items()]
-            if pairs:
-                curated = set(vocab.variant_map) if vocab is not None else set()
-                text, applied = termsfix.apply(text, pairs, curated)
-                log.info("model term map: %d pairs, %d applied, Latin %.1f%%",
-                         len(pairs), len(applied), termfix.latin_share(text))
-        except Exception:                # noqa: BLE001 - the local path must still run
-            log.warning("the model call failed, keeping the local outline and terms",
-                        exc_info=True)
+            started_format = time.time()
+            result = gemini_fmt.format_transcript(_with_timecodes(parts), cfg)
+            log.info("formatting: %s in %.0fs (%d blocks)", result.get("status"),
+                     time.time() - started_format, len(result.get("blocks") or []))
+            if result.get("blocks"):
+                text = "\n".join(str(block.get("text")) for block in result["blocks"]
+                                  if block.get("type") == "p") or text
+                outline = {"title": result.get("title"), "blocks": result["blocks"]}
+            elif result.get("status") == "quota":
+                say(MESSAGES.get("quota_day") or MESSAGES["quota"])
+        except Exception:                # noqa: BLE001 - the raw transcript still ships
+            log.warning("formatting failed, keeping the raw transcript", exc_info=True)
             outline = None
 
         title = Path(job.get("file_name") or "").stem

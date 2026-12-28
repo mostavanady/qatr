@@ -162,6 +162,29 @@ def _meta_outline(meta, duration: float):
     return (outline.get("title") or None), sections
 
 
+def _sections_from_blocks(blocks: list[dict], duration: float) -> list[Section]:
+    """The model's blocks as sections: h1 opens one, h2 nests, p carries the text."""
+    sections: list[Section] = []
+    for block in blocks:
+        kind = str(block.get("type") or "p").lower()
+        text = str(block.get("text") or "").strip()
+        if not text:
+            continue
+        start = block.get("start")
+        start = float(start) if isinstance(start, (int, float)) else 0.0
+        if kind == "h1" or not sections:
+            sections.append(Section(start=start, end=duration,
+                                    title=text if kind == "h1" else "المحاضرة", text=""))
+        elif kind == "h2":
+            sections[-1].children.append(Section(start=start, end=duration, title=text, text=""))
+        else:
+            sections[-1].blocks.append((start, text))
+    for index, section in enumerate(sections):
+        section.end = sections[index + 1].start if index + 1 < len(sections) else duration
+        section.text = "\n".join(piece for _at, piece in section.blocks)
+    return sections
+
+
 def _by_sub(section: Section) -> list[tuple[str, float, list[tuple[float, str]]]]:
     """The section's text under its subtitles: (title, start, [(time, text)]).
 
@@ -297,20 +320,31 @@ def build_pdf(path: Path, meta, parts: list[tuple[float, float, str]], cfg=None,
                     hits.append((start, term))
 
     main_title = meta.title
-    found = _meta_outline(meta, duration)
-    if found is None and cfg is not None:
-        found = _model_outline(cfg, parts, duration)
-    source = "model" if found else "rules"
-    if found:
-        main_title, outline = found
-    else:
-        outline = _rules_outline(parts, duration, hits)
-    log.info("outline from %s: %s", source, [t for _s, t, _sub in outline])
-    if main_title and main_title.strip() and main_title != meta.title:
-        meta.title = main_title.strip()          # cover and running header both read it
-
+    model_blocks = (getattr(meta, "outline", None) or {}).get("blocks") or []
     sections: list[Section] = []
-    for index, (start, title, subs) in enumerate(outline):
+    if model_blocks:
+        # the formatter returned the finished document: headings and the text
+        # it wrote itself, in the order the lecture has them
+        sections = _sections_from_blocks(model_blocks, duration)
+        title = (meta.outline or {}).get("title")
+        if isinstance(title, str) and title.strip():
+            meta.title = title.strip()
+        log.info("layout: %d sections from %d model blocks", len(sections), len(model_blocks))
+        outline = []
+    else:
+        found = _meta_outline(meta, duration)
+        if found is None and cfg is not None:
+            found = _model_outline(cfg, parts, duration)
+        source = "model" if found else "rules"
+        if found:
+            main_title, outline = found
+        else:
+            outline = _rules_outline(parts, duration, hits)
+        log.info("outline from %s: %s", source, [t for _s, t, _sub in outline])
+        if main_title and main_title.strip() and main_title != meta.title:
+            meta.title = main_title.strip()      # cover and running header both read it
+
+    for index, (start, title, subs) in enumerate([] if model_blocks else outline):
         end = outline[index + 1][0] if index + 1 < len(outline) else duration
         blocks_in = [(at, text.strip()) for at, _length, text in parts
                      if start <= at < end and text.strip()]
