@@ -185,7 +185,10 @@ def _headings(text: str, asker: _Asker) -> tuple[str | None, list[dict]]:
 
 
 _BAD_LATIN = {"the", "a", "an", "of", "in", "and", "to", "is", "it", "at", "on",
-              "for", "with", "or", "be", "was", "this", "that", "you", "we"}
+              "for", "with", "or", "be", "was", "this", "that", "you", "we",
+              "worked", "working", "work", "using", "used", "seen", "shows", "shown",
+              "taken", "given", "made", "make", "good", "well", "more", "less",
+              "also", "but", "so", "not", "no", "yes", "there", "then", "than"}
 
 
 def _medical_words() -> set[str]:
@@ -379,8 +382,9 @@ def format_transcript(text: str, cfg) -> dict:
     pairs = _terms(text, asker) if headings else []
     fixed, applied, used = apply_terms(text, pairs)
     if applied:
-        log.info("terms: %d replacements from %d pairs (%s)", applied, len(pairs),
-                 ", ".join(used[:12]))
+        log.info("terms: %d replacements from %d pairs", applied, len(pairs))
+        for line in used:
+            log.info("term: %s", line)
     else:
         log.info("terms: %d pairs, nothing applied", len(pairs))
 
