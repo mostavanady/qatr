@@ -220,7 +220,42 @@ function waitMessage(minutes) {
     "سيبه مفتوح وأنا هبعتلك الملفات أول ما تخلص.";
 }
 
+// A dispatch can die before its run ever starts: the run gets cancelled, GitHub drops
+// it, or the concurrency group never frees. The job then sits in job:pending: forever
+// and the sender waits with nothing to show. This sweep re-dispatches anything that
+// has waited longer than minAgeMinutes, at most once per marker TTL, so a lost
+// dispatch heals itself instead of waiting for someone to notice.
+async function sweepPending(env, minAgeMinutes = 10) {
+  const now = Date.now();
+  const staleMs = Math.max(1, minAgeMinutes) * 60 * 1000;
+  const redispatched = [];
+  let cursor;
+  do {
+    const page = await env.QATR_KV.list({ prefix: "job:pending:", limit: 1000, cursor });
+    for (const key of page.keys) {
+      const job = await env.QATR_KV.get(key.name, "json");
+      if (!job || !job.id || !job.created_at) continue;
+      const created = Date.parse(job.created_at);
+      if (!Number.isFinite(created) || now - created < staleMs) continue;
+      const marker = `redisp:${job.id}`;
+      if (await env.QATR_KV.get(marker)) continue;
+      await env.QATR_KV.put(marker, String(now), { expirationTtl: 2700 });
+      if (await dispatch(env, job)) redispatched.push(job.id);
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return redispatched;
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(
+      sweepPending(env)
+        .then((ids) => { if (ids.length) console.log("re-dispatched stuck jobs", ids.join(",")); })
+        .catch((err) => console.log("sweep failed", err && err.message)),
+    );
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
@@ -236,6 +271,13 @@ export default {
       if (url.pathname === "/admin/ratings") {
         const rows = await listRatings(env);
         return new Response(JSON.stringify({ count: rows.length, ratings: rows }, null, 2), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/admin/sweep") {
+        const minutes = Number(url.searchParams.get("min") || 10);
+        const redispatched = await sweepPending(env, Number.isFinite(minutes) ? minutes : 10);
+        return new Response(JSON.stringify({ redispatched }), {
           headers: { "content-type": "application/json" },
         });
       }
