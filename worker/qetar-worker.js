@@ -247,12 +247,40 @@ async function sweepPending(env, minAgeMinutes = 10) {
   return redispatched;
 }
 
+// A run that dies after it claims a job leaves that job in job:running: forever: the
+// queue counter then tells every new sender that more people are waiting than really
+// are. No honest transcription takes hours, so a job that has not moved in
+// maxAgeHours is dead - move it aside instead of counting it.
+async function sweepStaleRunning(env, maxAgeHours = 3) {
+  const now = Date.now();
+  const maxAgeMs = Math.max(1, maxAgeHours) * 3600 * 1000;
+  const cleaned = [];
+  let cursor;
+  do {
+    const page = await env.QATR_KV.list({ prefix: "job:running:", limit: 1000, cursor });
+    for (const key of page.keys) {
+      const job = await env.QATR_KV.get(key.name, "json");
+      if (!job || !job.id) continue;
+      const seen = Date.parse(job.updated_at || job.created_at || "");
+      if (!Number.isFinite(seen) || now - seen < maxAgeMs) continue;
+      await env.QATR_KV.delete(key.name);
+      job.status = "stale";
+      job.updated_at = new Date(now).toISOString();
+      await env.QATR_KV.put(`job:stale:${job.created_at || ""}:${job.id}`, JSON.stringify(job));
+      cleaned.push(job.id);
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return cleaned;
+}
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
-      sweepPending(env)
-        .then((ids) => { if (ids.length) console.log("re-dispatched stuck jobs", ids.join(",")); })
-        .catch((err) => console.log("sweep failed", err && err.message)),
+      Promise.all([
+        sweepPending(env).then((ids) => { if (ids.length) console.log("re-dispatched stuck jobs", ids.join(",")); }),
+        sweepStaleRunning(env).then((ids) => { if (ids.length) console.log("cleared stale running jobs", ids.join(",")); }),
+      ]).catch((err) => console.log("sweep failed", err && err.message)),
     );
   },
 
@@ -276,8 +304,10 @@ export default {
       }
       if (url.pathname === "/admin/sweep") {
         const minutes = Number(url.searchParams.get("min") || 10);
+        const hours = Number(url.searchParams.get("hours") || 3);
         const redispatched = await sweepPending(env, Number.isFinite(minutes) ? minutes : 10);
-        return new Response(JSON.stringify({ redispatched }), {
+        const cleared = await sweepStaleRunning(env, Number.isFinite(hours) ? hours : 3);
+        return new Response(JSON.stringify({ redispatched, cleared }), {
           headers: { "content-type": "application/json" },
         });
       }
