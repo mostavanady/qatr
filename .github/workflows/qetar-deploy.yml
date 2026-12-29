@@ -97,9 +97,11 @@ jobs:
             echo "ACK MISSING in the live worker"
             exit 1
           fi
-          if grep -q "sweepPending" /tmp/live.js; then
-            echo "stuck-job sweep present in the live worker"
-          else
-            echo "SWEEP MISSING in the live worker"
-            exit 1
-          fi
+          for fn in sweepPending sweepStaleRunning; do
+            if grep -q "$fn" /tmp/live.js; then
+              echo "$fn present in the live worker"
+            else
+              echo "$fn MISSING in the live worker"
+              exit 1
+            fi
+          done
