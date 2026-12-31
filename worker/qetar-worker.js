@@ -249,12 +249,14 @@ async function sweepPending(env, minAgeMinutes = 10) {
 
 // A run that dies after it claims a job leaves that job in job:running: forever: the
 // queue counter then tells every new sender that more people are waiting than really
-// are. No honest transcription takes hours, so a job that has not moved in
-// maxAgeHours is dead - move it aside instead of counting it.
+// are, and the sender waits for a file that will never come. No honest transcription
+// takes hours, so a job that has not moved in maxAgeHours is dead: move it aside, and
+// hand it to a fresh run once - a lost lecture is worse than one duplicate.
 async function sweepStaleRunning(env, maxAgeHours = 3) {
   const now = Date.now();
   const maxAgeMs = Math.max(1, maxAgeHours) * 3600 * 1000;
   const cleaned = [];
+  const retried = [];
   let cursor;
   do {
     const page = await env.QATR_KV.list({ prefix: "job:running:", limit: 1000, cursor });
@@ -268,10 +270,14 @@ async function sweepStaleRunning(env, maxAgeHours = 3) {
       job.updated_at = new Date(now).toISOString();
       await env.QATR_KV.put(`job:stale:${job.created_at || ""}:${job.id}`, JSON.stringify(job));
       cleaned.push(job.id);
+      const marker = `retry:${job.id}`;
+      if (await env.QATR_KV.get(marker)) continue;
+      await env.QATR_KV.put(marker, String(now), { expirationTtl: 21600 });
+      if (await dispatch(env, job)) retried.push(job.id);
     }
     cursor = page.list_complete ? null : page.cursor;
   } while (cursor);
-  return cleaned;
+  return { cleaned, retried };
 }
 
 export default {
@@ -279,7 +285,10 @@ export default {
     ctx.waitUntil(
       Promise.all([
         sweepPending(env).then((ids) => { if (ids.length) console.log("re-dispatched stuck jobs", ids.join(",")); }),
-        sweepStaleRunning(env).then((ids) => { if (ids.length) console.log("cleared stale running jobs", ids.join(",")); }),
+        sweepStaleRunning(env).then((r) => {
+          if (r.cleaned.length) console.log("cleared stale running jobs", r.cleaned.join(","));
+          if (r.retried.length) console.log("retried dead jobs", r.retried.join(","));
+        }),
       ]).catch((err) => console.log("sweep failed", err && err.message)),
     );
   },
@@ -306,8 +315,8 @@ export default {
         const minutes = Number(url.searchParams.get("min") || 10);
         const hours = Number(url.searchParams.get("hours") || 3);
         const redispatched = await sweepPending(env, Number.isFinite(minutes) ? minutes : 10);
-        const cleared = await sweepStaleRunning(env, Number.isFinite(hours) ? hours : 3);
-        return new Response(JSON.stringify({ redispatched, cleared }), {
+        const stale = await sweepStaleRunning(env, Number.isFinite(hours) ? hours : 3);
+        return new Response(JSON.stringify({ redispatched, cleared: stale.cleaned, retried: stale.retried }), {
           headers: { "content-type": "application/json" },
         });
       }
