@@ -45,7 +45,10 @@ class Telegram:
         if file_path.startswith("/"):        # a local Bot API server stores it on this disk
             shutil.copyfile(file_path, dest)
             return dest
-        with requests.get(f"{self.file_base}/{file_path}", stream=True, timeout=self.timeout) as response:
+        # A 250 MB recording can stall for minutes on a busy local server; the read
+        # timeout is time between bytes, so give downloads their own longer one.
+        with requests.get(f"{self.file_base}/{file_path}", stream=True,
+                          timeout=max(self.timeout, 300)) as response:
             if response.status_code != 200:
                 raise TelegramError(f"تنزيل الملف فشل: HTTP {response.status_code}")
             with dest.open("wb") as handle:
